@@ -38,8 +38,8 @@ export const AGENCY_TOOLS = [
   },
   {
     name: 'tasks_bulk_create',
-    description: 'Create many tasks in one call (up to 200, eight at a time). Each item takes the same fields as create_task. Returns a result per item, in order. Not safe to retry whole: re-send only the failed items.',
-    inputSchema: obj({ tasks: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'object', properties: { title: str('Task title'), description: str('Details'), priority: str('low, medium, high or urgent'), projectId: str('Project id'), assignee: str('Person name or id; leave out for the queue'), dueDate: str('YYYY-MM-DD'), repeat: str('none, daily, weekly, biweekly, monthly, quarterly or yearly') }, required: ['title'] } } }, ['tasks']),
+    description: 'Create many tasks in one call (up to 200, eight at a time). Each item takes the same fields as create_task. Returns a result per item, in order, and a batchKey. Repeat-safe when the CRM supports request keys (retrySafe in the result): call again with the same batchKey and tasks already created are returned, not duplicated. Without that support, re-send only the failed items.',
+    inputSchema: obj({ batchKey: str('Repeat-safety key for this batch; keep it and send it again when retrying. Generated when omitted and returned in the result.'), tasks: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'object', properties: { title: str('Task title'), description: str('Details'), priority: str('low, medium, high or urgent'), projectId: str('Project id'), assignee: str('Person name or id; leave out for the queue'), dueDate: str('YYYY-MM-DD'), repeat: str('none, daily, weekly, biweekly, monthly, quarterly or yearly') }, required: ['title'] } } }, ['tasks']),
   },
 ]
 
@@ -140,29 +140,32 @@ export async function callAgencyTool(name, args, ctx) {
   if (name === 'tasks_bulk_complete' || name === 'tasks_bulk_assign' || name === 'tasks_bulk_create') {
     const create = name === 'tasks_bulk_create'
     const items = create ? args.tasks : [...new Set(args.taskIds)]
+    const batchKey = args.batchKey ?? `bulk-${crypto.randomUUID()}`
     const run = {
       tasks_bulk_complete: async (id) => {
         const r = await api('POST', `/tasks/${encodeURIComponent(id)}/complete`, args.note ? { note: args.note.slice(0, 4000) } : {})
         return r.ok ? { done: true, ...(r.data?.alreadyDone ? { alreadyDone: true } : {}) } : { done: false, error: why(r) }
       },
       tasks_bulk_assign: async (id) => viaAdmin('assign_task', { taskId: id, assignee: args.assignee }),
-      tasks_bulk_create: async (task) => viaAdmin('create_task', task),
+      tasks_bulk_create: async (task, at) => viaAdmin('create_task', ctx.requestKeys ? { ...task, requestKey: `${batchKey}:${at}` } : task),
     }[name]
     const viaAdmin = async (tool, a) => {
       const r = await callAdminTool(tool, a, ctx)
       const text = r.content[0].text
-      return r.isError ? { done: false, error: text } : { done: true, ...(create ? { id: JSON.parse(text).id } : {}) }
+      if (r.isError) return { done: false, error: text }
+      const made = create ? JSON.parse(text) : {}
+      return { done: true, ...(create ? { id: made.id, ...(made.duplicate ? { duplicate: true } : {}) } : {}) }
     }
     const results = new Array(items.length)
     let next = 0
     await Promise.all(Array.from({ length: Math.min(BULK_PARALLEL, items.length) }, async () => {
       while (next < items.length) {
         const at = next++
-        results[at] = { ...(create ? { title: items[at].title } : { id: items[at] }), ...(await run(items[at])) }
+        results[at] = { ...(create ? { title: items[at].title } : { id: items[at] }), ...(await run(items[at], at)) }
       }
     }))
     const done = results.filter((r) => r.done).length
-    const res = out({ done, failed: results.length - done, results })
+    const res = out({ done, failed: results.length - done, ...(create ? { batchKey, retrySafe: ctx.requestKeys === true, ...(ctx.requestKeys ? {} : { warning: 'This CRM does not accept request keys yet, so retrying the whole batch would duplicate tasks. Re-send only the failed items.' }) } : {}), results })
     return done ? res : { ...res, isError: true }
   }
   return fail('Unknown tool.')

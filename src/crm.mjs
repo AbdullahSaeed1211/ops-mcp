@@ -3,15 +3,24 @@ const ROSTER_MS = 60_000
 const roster = new Map()
 
 export function crmClient({ baseUrl, token, fetchImpl = fetch }) {
+  // a read is retried once on a network error or a 5xx; a write is never retried, since it may have applied
   const api = async (method, path, body) => {
-    const res = await fetchImpl(`${baseUrl}/api/v1${path}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', origin: baseUrl },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    })
-    const json = await res.json().catch(() => ({}))
-    return { status: res.status, ok: res.ok && json.ok !== false, data: json.data, error: json.error }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await fetchImpl(`${baseUrl}/api/v1${path}`, {
+          method,
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', origin: baseUrl },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: AbortSignal.timeout(30_000),
+        })
+        if (res.status >= 500 && method === 'GET' && attempt === 0) { await new Promise((r) => setTimeout(r, 150)); continue }
+        const json = await res.json().catch(() => ({}))
+        return { status: res.status, ok: res.ok && json.ok !== false, data: json.data, error: json.error }
+      } catch (e) {
+        if (method !== 'GET' || attempt > 0) throw e
+        await new Promise((r) => setTimeout(r, 150))
+      }
+    }
   }
   const why = (r) => r.error?.message ?? `HTTP ${r.status}`
   // names change rarely: reuse the member list for a minute
@@ -41,5 +50,14 @@ export function crmClient({ baseUrl, token, fetchImpl = fetch }) {
     if (bad) return { error: why(bad) }
     return { rows: [first, ...rest].flatMap((r) => r.data.records), total: first.data.total ?? 0 }
   }
-  return { api, why, members, pick, listAll }
+  // one organization by exact name, id or a unique partial name
+  const findOrg = async (client) => {
+    const r = await api('GET', `/organizations?limit=5&q=${encodeURIComponent(client)}`)
+    if (!r.ok) return { error: why(r) }
+    const exact = r.data.records.filter((o) => o.id === client || o.name.toLowerCase() === String(client).trim().toLowerCase())
+    const hits = exact.length ? exact : r.data.records
+    if (hits.length === 1) return { org: hits[0] }
+    return { error: hits.length ? `Ambiguous "${client}": ${hits.map((o) => o.name).join(', ')}` : `No client matches "${client}"` }
+  }
+  return { api, why, members, pick, listAll, findOrg }
 }

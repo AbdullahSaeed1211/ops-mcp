@@ -6,14 +6,28 @@ import { buildTools, callTool } from './tools.mjs'
 import { AGENT_TOOLS, callAgentTool, isAgentTool } from './agent.mjs'
 import { ADMIN_TOOLS, callAdminTool, isAdminTool } from './admin.mjs'
 import { AGENCY_TOOLS, callAgencyTool, isAgencyTool } from './agency.mjs'
+import { DIALER_TOOLS, callDialerTool, isDialerTool } from './dialer.mjs'
+import { BILLING_TOOLS, callBillingTool, isBillingTool } from './billing.mjs'
+import { STAFF_TOOLS, callStaffTool, isStaffTool } from './staff.mjs'
+import { defaultInstructions } from './tenants.mjs'
 
 const TOOLS_TTL_MS = 5 * 60_000
 const FRESH_MS = 30_000
 const STALE_MS = 10 * 60_000
 const AGENT_GENERATED = /^(guides_(list|get|create|update|match)|comments_list|email_(log|list)|records_(match|activity)|search_records|tasks_(get|create)|(leads|deals|contacts|organizations|projects)_get)$/u
-// agency tools by audience: agents hand work to review; the rest are for owners and managers
-const AGENT_AGENCY = new Set(['review_handoff'])
+const STAFF_GENERATED = /^(tasks_(list|get|update|move)|leads_(list|get)|contacts_(list|get)|organizations_(list|get)|projects_(list|get)|deals_(list|get)|comments_(list|create)|time_add|search_records|guides_(list|get|match)|notifications_list)$/u
 const ADMIN_GENERATED = /^(members_|attendance_list|invitations_|billing_list|projects_|tasks_|leads_list|deals_list)/u
+
+// Composite tools by name, and the tool sets a connection can choose. A profile decides what a connection sees and may call.
+// It is not a permission boundary: the CRM decides what the signed-in person may do, whatever the profile.
+const COMPOSITES = new Map([...AGENT_TOOLS, ...ADMIN_TOOLS, ...AGENCY_TOOLS, ...DIALER_TOOLS, ...BILLING_TOOLS, ...STAFF_TOOLS].map((t) => [t.name, t]))
+const named = (names) => names.map((n) => COMPOSITES.get(n)).filter(Boolean)
+// the small, stable set for daily use; changes here are breaking changes
+const DAILY = ['my_day', 'client_status', 'agent_queue_peek', 'agent_claim_task', 'agent_heartbeat', 'agent_progress', 'agent_complete_task', 'agent_release_task', 'review_handoff', 'whats_due', 'create_task', 'record_context', 'setup_overview']
+const AGENT_ONLY = new Set(['review_handoff'])
+const STAFF = ['my_day', 'client_status', 'create_task', 'record_context', 'routine_create', 'call_list', 'request_call', 'setup_overview']
+export const DEFAULT_PROFILE = 'daily'
+export const PROFILE_NAMES = ['daily', 'staff', 'agent', 'admin', 'full', 'all']
 
 const toolCaches = new Map()
 const tokenSeen = new Map()
@@ -40,9 +54,11 @@ export function createCore({ fetchFor, defer, log = () => {} }) {
 
   function profileTools(profile, generated) {
     const gen = [...generated.values()].map(({ meta, ...tool }) => tool)
-    if (profile === 'agent') return [...AGENT_TOOLS, ...AGENCY_TOOLS.filter((t) => AGENT_AGENCY.has(t.name)), ...gen.filter((t) => AGENT_GENERATED.test(t.name))]
-    if (profile === 'admin') return [...ADMIN_TOOLS, ...AGENCY_TOOLS.filter((t) => !AGENT_AGENCY.has(t.name)), ...gen.filter((t) => ADMIN_GENERATED.test(t.name))]
-    return [...AGENT_TOOLS, ...ADMIN_TOOLS, ...AGENCY_TOOLS, ...gen]
+    if (profile === 'daily') return named(DAILY)
+    if (profile === 'staff') return [...named(STAFF), ...gen.filter((t) => STAFF_GENERATED.test(t.name))]
+    if (profile === 'agent') return [...AGENT_TOOLS, ...named(['review_handoff', 'my_day', 'call_list', 'request_call']), ...gen.filter((t) => AGENT_GENERATED.test(t.name))]
+    if (profile === 'admin') return [...ADMIN_TOOLS, ...[...AGENCY_TOOLS, ...DIALER_TOOLS, ...BILLING_TOOLS, ...STAFF_TOOLS].filter((t) => !AGENT_ONLY.has(t.name)), ...gen.filter((t) => ADMIN_GENERATED.test(t.name))]
+    return [...COMPOSITES.values(), ...gen]
   }
 
   async function checkUpstream(baseUrl, token, key) {
@@ -77,25 +93,38 @@ export function createCore({ fetchFor, defer, log = () => {} }) {
 
   async function dispatch(name, args, ctx, baseUrl) {
     if (isAdminTool(name)) return callAdminTool(name, args, ctx)
-    if (isAgencyTool(name)) return callAgencyTool(name, args, ctx)
+    if (isAgencyTool(name)) {
+      // bulk create is repeat-safe only when the CRM accepts a request key on task creation
+      const create = name === 'tasks_bulk_create' ? (await loadTools(baseUrl)).get('tasks_create') : undefined
+      return callAgencyTool(name, args, { ...ctx, requestKeys: create?.inputSchema?.properties?.body?.properties?.requestKey !== undefined })
+    }
+    if (isDialerTool(name)) return callDialerTool(name, args, ctx)
+    if (isBillingTool(name)) return callBillingTool(name, args, ctx)
+    if (isStaffTool(name)) return callStaffTool(name, args, ctx)
     if (isAgentTool(name)) return callAgentTool(name, args, ctx)
     const tool = (await loadTools(baseUrl)).get(name)
     return tool ? callTool(tool, args, ctx) : textError('Unknown tool.')
   }
 
-  function mcpFor(token, baseUrl, profile) {
+  function mcpFor(token, brand, profile) {
+    const baseUrl = brand.origin
     const server = new Server(
-      { name: 'ops-crm', version: '0.2.0' },
-      { capabilities: { tools: {} }, jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
+      { name: 'ops-crm', title: brand.name, version: '0.4.0' },
+      { capabilities: { tools: {} }, instructions: brand.instructions ?? defaultInstructions(brand), jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
     )
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: profileTools(profile, await loadTools(baseUrl)) }))
+    // the daily set is composites only: listing and calling it never waits on the CRM's OpenAPI document
+    const generatedFor = async () => (profile === 'daily' ? new Map() : loadTools(baseUrl))
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: profileTools(profile, await generatedFor()) }))
     server.setRequestHandler(CallToolRequestSchema, async (req) => {
       const { name } = req.params
       const { trace, fetchImpl } = traced(baseUrl)
       const started = performance.now()
       let result
       try {
-        result = await dispatch(name, req.params.arguments ?? {}, { baseUrl, token, fetchImpl }, baseUrl)
+        const visible = new Set(profileTools(profile, await generatedFor()).map((t) => t.name))
+        result = visible.has(name)
+          ? await dispatch(name, req.params.arguments ?? {}, { baseUrl, token, fetchImpl }, baseUrl)
+          : textError(`"${name}" is not in the "${profile}" tool set of this connection. Connect with profile=full to use every tool. What the signed-in person may do is decided by the CRM, whatever the tool set.`)
       } catch (e) {
         result = textError(`Request failed: ${e.message}`)
       }

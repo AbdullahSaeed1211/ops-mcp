@@ -1,2 +1,4 @@
 node_modules
-docs/crm-changes.patch
+wrangler.jsonc
+.dev.vars
+.wrangler

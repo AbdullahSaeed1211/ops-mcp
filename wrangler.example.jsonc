@@ -1,0 +1,19 @@
+{
+  // Copy to wrangler.jsonc (git-ignored) and fill in the values for your deployment.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ops-mcp",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-11-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  // Optional: serve from your own hostname (the DNS zone must be on the same Cloudflare account).
+  // "routes": [{ "pattern": "mcp.example.com", "custom_domain": true }],
+  "observability": { "enabled": true },
+  "vars": {
+    // One entry per tenant: slug -> the origin of that tenant's CRM.
+    "TENANTS": "{\"acme\":\"https://crm.example.com\"}"
+  },
+  // Optional but faster: reach each tenant's CRM Worker through a service binding named CRM_<SLUG>
+  // (slug upper-cased, dashes to underscores). Without a binding the gateway uses a public fetch.
+  "services": [{ "binding": "CRM_ACME", "service": "ops-acme" }]
+}

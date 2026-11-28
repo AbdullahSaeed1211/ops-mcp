@@ -4,10 +4,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 const [mcpUrl, warmRuns = '4'] = process.argv.slice(2)
+const withFull = (u) => (u.includes('profile=') ? u : `${u}${u.includes('?') ? '&' : '?'}profile=full`)
 const token = process.env.MCP_TOKEN
 if (!token) throw new Error('set MCP_TOKEN')
 const client = new Client({ name: 'sweep', version: '1' })
-await client.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
+await client.connect(new StreamableHTTPClientTransport(new URL(withFull(mcpUrl)), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
 
 const call = async (name, args) => {
   const t = performance.now()

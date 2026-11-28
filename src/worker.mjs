@@ -1,15 +1,15 @@
 // Cloudflare Worker entry. Tenant upstreams are reached through service bindings named CRM_<SLUG> when present.
 import { createApp } from './app.mjs'
+import { parseTenants } from './tenants.mjs'
 
 const bindingName = (slug) => `CRM_${slug.toUpperCase().replaceAll('-', '_')}`
 
 function build(env) {
-  const defaultUrl = (env.OPS_API_URL ?? 'https://crm.example.com').replace(/\/$/u, '')
-  const tenants = { default: defaultUrl, ...JSON.parse(env.TENANTS ?? '{}') }
+  const tenants = parseTenants({ tenants: env.TENANTS, defaultUrl: env.OPS_API_URL })
   const bindings = new Map()
-  for (const [slug, origin] of Object.entries(tenants)) {
+  for (const [slug, brand] of Object.entries(tenants)) {
     const binding = env[bindingName(slug)]
-    if (binding !== undefined) bindings.set(origin, binding)
+    if (binding !== undefined) bindings.set(brand.origin, binding)
   }
   // a service binding skips DNS, TLS and the public edge; the request keeps its public URL
   const fetchFor = (origin) => {

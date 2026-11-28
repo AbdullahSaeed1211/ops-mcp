@@ -1,13 +1,16 @@
 {
   "name": "ops-mcp",
-  "private": true,
+  "private": false,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test"
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test \"test/unit/*.test.mjs\"",
+    "docs:tools": "node scripts/gen-tools-doc.mjs"
   },
   "dependencies": {
     "@cfworker/json-schema": "^4.1.7",
@@ -17,5 +20,22 @@
   },
   "devDependencies": {
     "wrangler": "^4.169.0"
-  }
+  },
+  "version": "0.4.0",
+  "description": "A multi-tenant MCP gateway for the ops-platform CRM: tools for people and AI agents, OAuth discovery, one Hono app for Cloudflare Workers and Node.",
+  "license": "MIT",
+  "author": "Abdullah Saeed",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AbdullahSaeed1211/ops-mcp.git"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "crm",
+    "ai-agents",
+    "hono",
+    "cloudflare-workers",
+    "oauth"
+  ]
 }

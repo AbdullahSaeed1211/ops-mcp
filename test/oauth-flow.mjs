@@ -2,9 +2,10 @@
 import { createHash, randomBytes } from 'node:crypto'
 
 const [mcp, crm] = process.argv.slice(2)
+const withFull = (u) => (u.includes('profile=') ? u : `${u}${u.includes('?') ? '&' : '?'}profile=full`)
 const REDIRECT = 'http://127.0.0.1:9999/cb'
 const ok = (name, pass, saw = '') => { console.log(`${pass ? 'PASS' : 'FAIL'} ${name}${saw ? ` — ${saw}` : ''}`); if (!pass) process.exitCode = 1 }
-const rpc = (token, name, args = {}) => fetch(mcp, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
+const rpc = (token, name, args = {}) => fetch(withFull(mcp), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })
 const text = async (r) => JSON.parse((await r.json()).result.content[0].text)
 
 // 1. the gateway challenges, the client discovers

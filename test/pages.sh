@@ -1,4 +1,4 @@
-T="${1:?token}"; B="${2:-https://crm.example.com}"
+T="${1:?usage: pages.sh <token> <crm-origin>}"; B="${2:?usage: pages.sh <token> <crm-origin>}"
 H="authorization: Bearer $T"
 id() { curl -s -m30 -H "$H" "$B/api/v1/$1?limit=1" | python3 -c "import json,sys;d=json.load(sys.stdin)['data'];print((d.get('records') or [{}])[0].get('id',''))"; }
 TID=$(id tasks); LID=$(id leads); DID=$(id deals); CID=$(id contacts); OID=$(id organizations); PID=$(id projects); BID=$(id billing)

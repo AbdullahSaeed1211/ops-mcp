@@ -42,6 +42,7 @@ export const ADMIN_TOOLS = [
         priority: { type: 'string', enum: PRIORITY },
         repeat: { type: 'string', enum: REPEAT, description: 'Recurring cadence; completing it advances the next due date' },
         projectId: str('Project id'),
+        requestKey: str('Optional repeat-safety key: calling again with the same key returns the first task instead of creating another (needs a CRM that supports it)'),
       },
       ['title'],
     ),
@@ -136,6 +137,7 @@ export async function callAdminTool(name, args, ctx) {
   if (name === 'create_task') {
     const body = { title: args.title, primaryAssigneeId: null, assigneeIds: [] }
     if (args.description) body.description = args.description
+    if (args.requestKey) body.requestKey = args.requestKey
     if (args.priority) body.priority = args.priority
     if (args.projectId) body.projectId = args.projectId
     if (args.assignee) {
@@ -155,7 +157,7 @@ export async function callAdminTool(name, args, ctx) {
     }
     const r = await api('POST', '/tasks', body)
     if (!r.ok) return fail(`create failed: ${r.error?.message} ${JSON.stringify(r.error?.fields ?? '')}`)
-    return out({ created: true, id: r.data.id, title: r.data.title, queue: !body.primaryAssigneeId, repeat: r.data.repeat, due: r.data.dueAt ? new Date(r.data.dueAt).toISOString().slice(0, 10) : null })
+    return out({ created: !r.data.duplicate, ...(r.data.duplicate ? { duplicate: true } : {}), id: r.data.id, title: r.data.title, queue: !body.primaryAssigneeId, repeat: r.data.repeat, due: r.data.dueAt ? new Date(r.data.dueAt).toISOString().slice(0, 10) : null })
   }
 
   if (name === 'team_report') {

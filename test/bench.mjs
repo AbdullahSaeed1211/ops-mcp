@@ -3,8 +3,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 const [mcpUrl, token, n = '30'] = process.argv.slice(2)
+const withFull = (u) => (u.includes('profile=') ? u : `${u}${u.includes('?') ? '&' : '?'}profile=full`)
 const client = new Client({ name: 'bench', version: '1' })
-await client.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
+await client.connect(new StreamableHTTPClientTransport(new URL(withFull(mcpUrl)), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
 const cases = JSON.parse(process.env.CASES ?? '[["agent_whoami",{}],["tasks_list",{"limit":20}]]')
 const q = (a, p) => a[Math.min(a.length - 1, Math.floor(a.length * p))]
 let bad = 0

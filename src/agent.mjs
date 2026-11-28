@@ -1,3 +1,5 @@
+import { crmClient } from './crm.mjs'
+
 // Agent work-loop tools: one call each, lean output; the CRM enforces queue rules, leases and scope.
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) })
 const str = (description) => ({ type: 'string', description })
@@ -38,16 +40,7 @@ const PLURAL = { organization: 'organizations', contact: 'contacts', lead: 'lead
 
 export async function callAgentTool(name, args, { baseUrl, token, fetchImpl = fetch }) {
   const me = /^ops_([0-9a-f-]{36})\./u.exec(token)?.[1]
-  const api = async (method, path, body) => {
-    const res = await fetchImpl(`${baseUrl}/api/v1${path}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', origin: baseUrl },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    })
-    const json = await res.json().catch(() => ({}))
-    return { status: res.status, ok: res.ok && json.ok !== false, data: json.data, error: json.error }
-  }
+  const { api } = crmClient({ baseUrl, token, fetchImpl })
   const out = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v) }] })
   const fail = (t) => ({ isError: true, content: [{ type: 'text', text: t }] })
   const why = (r) => `${r.error?.message ?? `HTTP ${r.status}`}${r.error?.fields ? ` ${JSON.stringify(r.error.fields)}` : ''}`

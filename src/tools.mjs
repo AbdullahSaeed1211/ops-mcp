@@ -1,7 +1,7 @@
 const BLOCKED = new Set([
   'files.upload', 'files.download', 'demo.status', 'demo.purge',
   'voice.numbers.purchase', 'voice.numbers.release', 'voice.settings.update',
-  'voice.session', 'voice.session.stop',
+  'voice.session', 'voice.session.stop', 'voice.calls.create', 'voice.calls.action', 'voice.numbers.update',
 ])
 const CONFIRM = new Set(['email.send', 'sms.send'])
 
@@ -66,13 +66,25 @@ export async function callTool(tool, args, { baseUrl, token, fetchImpl = fetch }
   }
   if (/\{[^}]+\}/u.test(url)) return fail('Missing path parameter.')
   const qs = query.toString()
-  const headers = { authorization: `Bearer ${token}`, accept: 'application/json' }
-  const init = { method, headers, signal: AbortSignal.timeout(30_000) }
+  const headers = { authorization: `Bearer ${token}`, accept: 'application/json', origin: baseUrl }
+  const init = { method, headers }
   if (args.body !== undefined) {
     headers['content-type'] = 'application/json'
     init.body = JSON.stringify(args.body)
   }
-  const res = await fetchImpl(`${baseUrl}${url}${qs ? `?${qs}` : ''}`, init)
+  const target = `${baseUrl}${url}${qs ? `?${qs}` : ''}`
+  // a read is retried once on a network error or a 5xx; a write is never retried, since it may have applied
+  let res
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetchImpl(target, { ...init, signal: AbortSignal.timeout(30_000) })
+      if (res.status >= 500 && method === 'GET' && attempt === 0) { await new Promise((r) => setTimeout(r, 150)); continue }
+      break
+    } catch (e) {
+      if (method !== 'GET' || attempt > 0) throw e
+      await new Promise((r) => setTimeout(r, 150))
+    }
+  }
   const text = await res.text()
   return res.ok ? { content: [{ type: 'text', text }] } : fail(`HTTP ${res.status}: ${text}`)
 }

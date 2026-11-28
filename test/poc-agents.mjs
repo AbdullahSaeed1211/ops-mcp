@@ -30,11 +30,13 @@ const log = []
 async function work(name, token) {
   const c = await connect(token, 'agent')
   let lost = 0, withGuide = 0
-  for (;;) {
+  for (let turns = 0; turns < 60; turns++) {
+    // a deep queue can hide low-priority jobs from a 20-row peek, so fall back to the jobs not yet claimed
     const { tasks } = await call(c, 'agent_queue_peek', { limit: 20 })
-    const mine = tasks.filter((x) => made.includes(x.id))
-    if (!mine.length) break
-    const res = await call(c, 'agent_claim_task', { taskId: mine[0].id })
+    const open = made.filter((id) => !log.some((l) => l.id === id))
+    if (!open.length) break
+    const mine = tasks.filter((x) => open.includes(x.id))
+    const res = await call(c, 'agent_claim_task', { taskId: (mine[0]?.id ?? open[0]) })
     if (!res.claimed) { lost++; continue }
     if (res.guides?.status === "ok" && res.guides.items.length) withGuide++
     log.push({ name, title: res.task.title, id: res.task.id })

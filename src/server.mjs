@@ -1,10 +1,11 @@
-// Node entry (Railway or local): the same Hono app as the Worker, served with @hono/node-server.
+// Node entry (any Node host or local): the same Hono app as the Worker, served with @hono/node-server.
 import { serve } from '@hono/node-server'
 import { createApp } from './app.mjs'
+import { parseTenants } from './tenants.mjs'
 
-const defaultUrl = (process.env.OPS_API_URL ?? 'https://crm.example.com').replace(/\/$/u, '')
-// slug -> upstream origin; one entry per tenant, from TENANTS='{"slug":"https://crm.example.com"}'
-const tenants = { default: defaultUrl, ...JSON.parse(process.env.TENANTS ?? '{}') }
+// TENANTS='{"slug":"https://crm.example.com"}' or slug to an object with origin, name, instructions, logoUrl, accent, docsUrl.
+// OPS_API_URL adds a single tenant served at /mcp (slug "default").
+const tenants = parseTenants({ tenants: process.env.TENANTS, defaultUrl: process.env.OPS_API_URL })
 const port = Number(process.env.PORT ?? 8080)
 
 const app = createApp({

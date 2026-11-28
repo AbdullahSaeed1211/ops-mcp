@@ -5,6 +5,7 @@
   "compatibility_date": "2026-11-17",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
+  "routes": [{ "pattern": "mcp.example.com", "custom_domain": true }],
   "observability": { "enabled": true },
   "vars": {
     "OPS_API_URL": "https://crm.example.com",

@@ -1,16 +1,14 @@
-// Races agents over real MCP against a CRM: node test/poc-agents.mjs <mcpUrl> <crmUrl> <tokensJson>
+// Races two agents over MCP against a CRM: node test/poc-agents.mjs <mcpUrl> <tokens.json>  (tokens: owner, atlas, nova)
 import { readFileSync } from 'node:fs'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
-const [mcpUrl, crmUrl, tokensFile] = process.argv.slice(2)
-const tokens = JSON.parse(readFileSync(tokensFile, 'utf8'))
-const agents = [['agent-A', tokens['manager@example.test']], ['agent-B', tokens['owner@example.test']]]
-
-const connect = async (token) => {
-  const client = new Client({ name: 'poc', version: '1' })
-  await client.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
-  return client
+const [mcpUrl, tokensFile] = process.argv.slice(2)
+const t = JSON.parse(readFileSync(tokensFile, 'utf8'))
+const connect = async (token, profile = 'all') => {
+  const c = new Client({ name: 'poc', version: '1' })
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${mcpUrl}?profile=${profile}`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
+  return c
 }
 const call = async (c, name, args = {}) => {
   const r = await c.callTool({ name, arguments: args })
@@ -18,35 +16,40 @@ const call = async (c, name, args = {}) => {
   return JSON.parse(r.content[0].text)
 }
 
-// seed the queue as agent-A (a manager)
-const seeder = await connect(agents[0][1])
+const owner = await connect(t.owner)
+const stamp = Date.now()
+const guide = await call(owner, 'guides_create', { body: { title: 'Status note SOP', body: '1. State the goal.\n2. Give 3 bullets.\n3. End with the next action.', status: 'active', appliesTo: { keywords: [`job${stamp}`] } } })
 const made = []
 for (const [i, p] of ['low', 'urgent', 'medium', 'high', 'urgent', 'none'].entries()) {
-  const r = await seeder.callTool({ name: 'tasks_create', arguments: { body: { title: `Queue job ${i + 1} (${p})`, priority: p, primaryAssigneeId: null, assigneeIds: [], description: `Write a status note for job ${i + 1}` } } })
-  made.push(JSON.parse(r.content[0].text).data.id)
+  const r = await call(owner, 'create_task', { title: `Queue job${stamp} #${i + 1} (${p})`, priority: p, description: `Write a status note for job ${i + 1}` })
+  made.push(r.id)
 }
-console.log('seeded', made.length, 'tasks; tools visible:', (await seeder.listTools()).tools.length)
+console.log('seeded', made.length, 'tasks, guide', guide.data?.id ?? guide.id)
 
 const log = []
 async function work(name, token) {
-  const c = await connect(token)
-  let lostRaces = 0
+  const c = await connect(token, 'agent')
+  let lost = 0, withGuide = 0
   for (;;) {
-    const { tasks } = await call(c, 'agent_queue_peek', { limit: 3 })
-    const mineQ = tasks.filter((t) => made.includes(t.id))
-    if (!mineQ.length) break
-    const res = await call(c, 'agent_claim_task', { taskId: mineQ[0].id })
-    if (!res.claimed) { lostRaces++; continue }
-    log.push({ name, id: res.task.id, title: res.task.title })
+    const { tasks } = await call(c, 'agent_queue_peek', { limit: 20 })
+    const mine = tasks.filter((x) => made.includes(x.id))
+    if (!mine.length) break
+    const res = await call(c, 'agent_claim_task', { taskId: mine[0].id })
+    if (!res.claimed) { lost++; continue }
+    if (res.guides.length) withGuide++
+    log.push({ name, title: res.task.title, id: res.task.id })
     await call(c, 'agent_progress', { taskId: res.task.id, note: `${name}: working` })
-    await call(c, 'agent_complete_task', { taskId: res.task.id, summary: `${name} finished ${res.task.title}` })
+    await call(c, 'agent_complete_task', { taskId: res.task.id, summary: `${name} finished`, minutes: 5 })
   }
   await c.close()
-  return lostRaces
+  return { name, lost, withGuide, tools: 0 }
 }
 const t0 = Date.now()
-const lost = await Promise.all(agents.map(([n, t]) => work(n, t)))
-console.log(`done in ${Date.now() - t0}ms; lost races:`, lost)
+const res = await Promise.all([work('Atlas', t.atlas), work('Nova', t.nova)])
+console.log(`done in ${Date.now() - t0}ms`, JSON.stringify(res))
 console.log(log.map((l) => `${l.name} -> ${l.title}`).join('\n'))
 const ids = log.map((l) => l.id)
-console.log('all claimed exactly once:', ids.length === made.length && new Set(ids).size === made.length)
+console.log('each task claimed exactly once:', ids.length === made.length && new Set(ids).size === made.length)
+const agentTools = (await (await connect(t.atlas, 'agent')).listTools()).tools.length
+console.log('agent profile tool count:', agentTools)
+process.exit(0)

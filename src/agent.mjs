@@ -1,48 +1,40 @@
-// Agent queue tools composed from the CRM API; claim is atomic via expectedUpdatedAt compare-and-set.
-const OPEN = new Set(['backlog', 'open'])
-const PRIO = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
-
+// Agent work-loop tools: one call each, lean output; the CRM enforces queue rules, leases and scope.
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) })
 const str = (description) => ({ type: 'string', description })
+const RECORDS = ['organization', 'contact', 'lead', 'deal', 'project', 'task']
 
 export const AGENT_TOOLS = [
-  { name: 'agent_whoami', description: 'Who this agent is in the CRM (id, name, role).', inputSchema: obj({}), annotations: { readOnlyHint: true } },
+  { name: 'agent_whoami', description: 'Who this agent is in the CRM (id, name, role, kind).', inputSchema: obj({}), annotations: { readOnlyHint: true } },
   {
     name: 'agent_queue_peek',
-    description: 'Open unassigned tasks, best first (priority, due date, rank). Read-only; call agent_claim_task to take one.',
-    inputSchema: obj({ limit: { type: 'integer', minimum: 1, maximum: 20, default: 5 }, projectId: str('Only this project') }),
+    description: 'Next claimable tasks, best first (priority, due date, rank). Read-only; call agent_claim_task to take one.',
+    inputSchema: obj({ limit: { type: 'integer', minimum: 1, maximum: 20, default: 5 }, projectId: str('Only this project'), minPriority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] } }),
     annotations: { readOnlyHint: true },
   },
   {
     name: 'agent_claim_task',
-    description: 'Atomically take an unassigned task. Returns claimed:false if another agent got it first; then peek again.',
-    inputSchema: obj({ taskId: str('Task id') }, ['taskId']),
+    description: 'Atomically take a queued task. Returns the task, matching SOP guides and the latest notes in one answer. claimed:false means someone else got it; peek again.',
+    inputSchema: obj({ taskId: str('Task id'), leaseSeconds: { type: 'integer', minimum: 60, maximum: 14400, default: 1800 } }, ['taskId']),
   },
-  {
-    name: 'agent_progress',
-    description: 'Post a progress note on a task you hold.',
-    inputSchema: obj({ taskId: str('Task id'), note: str('What happened or what is next') }, ['taskId', 'note']),
-  },
+  { name: 'agent_heartbeat', description: 'Extend the lease on a task you hold.', inputSchema: obj({ taskId: str('Task id'), leaseSeconds: { type: 'integer', minimum: 60, maximum: 14400 } }, ['taskId']) },
+  { name: 'agent_progress', description: 'Post a progress note on a task you hold.', inputSchema: obj({ taskId: str('Task id'), note: str('What happened or what is next') }, ['taskId', 'note']) },
   {
     name: 'agent_complete_task',
-    description: 'Finish a task you hold: posts the summary as a note, then moves it to done.',
-    inputSchema: obj({ taskId: str('Task id'), summary: str('Result and links') }, ['taskId', 'summary']),
+    description: 'Finish a task you hold: posts the summary as a note, optionally logs minutes, moves it to done.',
+    inputSchema: obj({ taskId: str('Task id'), summary: str('Result and links'), minutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Time spent' } }, ['taskId', 'summary']),
   },
+  { name: 'agent_release_task', description: 'Hand a task back to the queue with a reason (blocked, needs a human).', inputSchema: obj({ taskId: str('Task id'), reason: str('Why it is going back') }, ['taskId', 'reason']) },
   {
-    name: 'agent_release_task',
-    description: 'Hand a task back to the queue with a reason (blocked, needs a human).',
-    inputSchema: obj({ taskId: str('Task id'), reason: str('Why it is going back') }, ['taskId', 'reason']),
+    name: 'record_context',
+    description: 'Everything about a record in one call: the record, latest notes, recent activity and emails.',
+    inputSchema: obj({ recordType: { type: 'string', enum: RECORDS }, recordId: str('Record id') }, ['recordType', 'recordId']),
+    annotations: { readOnlyHint: true },
   },
 ]
 
-AGENT_TOOLS.push({
-  name: 'report_team',
-  description: 'Admin report: per person tasks open/done and average hours from creation to done (managers and owners).',
-  inputSchema: obj({}),
-  annotations: { readOnlyHint: true },
-})
-
 export const isAgentTool = (name) => AGENT_TOOLS.some((t) => t.name === name)
+
+const PLURAL = { organization: 'organizations', contact: 'contacts', lead: 'leads', deal: 'deals', project: 'projects', task: 'tasks' }
 
 export async function callAgentTool(name, args, { baseUrl, token, fetchImpl = fetch }) {
   const me = /^ops_([0-9a-f-]{36})\./u.exec(token)?.[1]
@@ -56,67 +48,63 @@ export async function callAgentTool(name, args, { baseUrl, token, fetchImpl = fe
     const json = await res.json().catch(() => ({}))
     return { status: res.status, ok: res.ok && json.ok !== false, data: json.data, error: json.error }
   }
-  const out = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }] })
-  const fail = (text) => ({ isError: true, content: [{ type: 'text', text }] })
-  const mine = (t) => t.primaryAssigneeId === me
+  const out = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v) }] })
+  const fail = (t) => ({ isError: true, content: [{ type: 'text', text: t }] })
+  const why = (r) => `${r.error?.message ?? `HTTP ${r.status}`}${r.error?.fields ? ` ${JSON.stringify(r.error.fields)}` : ''}`
 
   if (name === 'agent_whoami') {
-    const r = await api('GET', '/members')
-    if (!r.ok) return fail(`CRM rejected this token (${r.status}): ${r.error?.message ?? 'unauthorized'}`)
-    return out(r.data.records.find((m) => m.id === me) ?? { id: me })
+    const r = await api('GET', '/me')
+    return r.ok ? out(r.data) : fail(`CRM rejected this token (${r.status}): ${why(r)}`)
   }
   if (name === 'agent_queue_peek') {
-    const q = args.projectId ? `&projectId=${encodeURIComponent(args.projectId)}` : ''
-    const list = await api('GET', `/tasks?limit=100${q}`)
-    if (!list.ok) return fail(`list failed: ${list.error?.message}`)
-    const cands = list.data.records.filter((t) => !t.primaryAssigneeId)
-    const detailed = await Promise.all(cands.map(async (t) => (await api('GET', `/tasks/${t.id}`)).data))
-    const open = detailed.filter((t) => t && OPEN.has(t.stageCategory) && !t.completedAt)
-    open.sort((a, b) => PRIO[a.priority] - PRIO[b.priority] || (a.dueAt ?? 1e15) - (b.dueAt ?? 1e15) || a.rank.localeCompare(b.rank))
-    const pick = ({ id, title, priority, dueAt, description, projectId, updatedAt }) => ({ id, title, priority, dueAt, description, projectId, updatedAt })
-    return out({ total: open.length, tasks: open.slice(0, args.limit ?? 5).map(pick) })
+    const q = new URLSearchParams({ limit: String(args.limit ?? 5) })
+    if (args.projectId) q.set('projectId', args.projectId)
+    if (args.minPriority) q.set('minPriority', args.minPriority)
+    const r = await api('GET', `/tasks/queue?${q}`)
+    return r.ok ? out(r.data) : fail(why(r))
   }
-
-  if (name === 'report_team') {
-    const [list, members] = await Promise.all([api('GET', '/tasks?limit=100'), api('GET', '/members')])
-    if (!list.ok) return fail(`list failed: ${list.error?.message}`)
-    const names = Object.fromEntries((members.data?.records ?? []).map((m) => [m.id, m.name]))
-    const all = await Promise.all(list.data.records.map(async (t) => (await api('GET', `/tasks/${t.id}`)).data))
-    const by = {}
-    for (const t of all.filter(Boolean)) {
-      const k = names[t.primaryAssigneeId] ?? (t.primaryAssigneeId ? 'unknown' : 'unassigned')
-      const r = (by[k] ??= { open: 0, done: 0, hours: [] })
-      if (t.completedAt) { r.done++; r.hours.push((t.completedAt - t.createdAt) / 3.6e6) } else r.open++
-    }
-    return out({ truncated: list.data.hasMore, people: Object.entries(by).map(([person, r]) => ({ person, open: r.open, done: r.done, avgHoursToDone: r.hours.length ? +(r.hours.reduce((a, b) => a + b) / r.hours.length).toFixed(2) : null })) })
+  if (name === 'record_context') {
+    const { recordType: t, recordId: id } = args
+    const [rec, notes, act, mail] = await Promise.all([
+      api('GET', `/${PLURAL[t]}/${id}`),
+      api('GET', `/comments?recordType=${t}&recordId=${id}&limit=10`),
+      api('GET', `/records/${t}/${id}/activity?limit=10`),
+      api('GET', `/email?recordType=${t}&recordId=${id}&limit=5`),
+    ])
+    if (!rec.ok) return fail(`record not found or not visible: ${why(rec)}`)
+    return out({ record: rec.data, notes: notes.data?.comments ?? [], activity: act.data?.events ?? [], emails: mail.data?.messages ?? [] })
   }
-
-  const task = await api('GET', `/tasks/${args.taskId}`)
-  if (!task.ok) return fail(`task not found or not visible: ${task.error?.message}`)
-  const t = task.data
-
   if (name === 'agent_claim_task') {
-    if (t.primaryAssigneeId) return out({ claimed: false, reason: mine(t) ? 'already yours' : 'assigned to someone else' })
-    const r = await api('PATCH', `/tasks/${t.id}`, { expectedUpdatedAt: t.updatedAt, patch: { primaryAssigneeId: me, assigneeIds: [me] } })
-    if (r.status === 409) return out({ claimed: false, reason: 'lost the race; peek again' })
-    if (!r.ok) return fail(`claim failed: ${r.error?.message}`)
-    await api('POST', '/comments', { recordType: 'task', recordId: t.id, body: 'Agent claimed this task.' })
-    return out({ claimed: true, task: { id: t.id, title: t.title, description: t.description, priority: t.priority, dueAt: t.dueAt, projectId: t.projectId, updatedAt: r.data.updatedAt } })
+    const c = await api('POST', `/tasks/${args.taskId}/claim`, args.leaseSeconds ? { leaseSeconds: args.leaseSeconds } : {})
+    if (c.status === 409) return out({ claimed: false, reason: 'held by someone else or lost the race; peek again' })
+    if (!c.ok) return fail(`claim failed: ${why(c)}`)
+    const [g, n] = await Promise.all([api('GET', `/guides/match?taskId=${args.taskId}`), api('GET', `/comments?recordType=task&recordId=${args.taskId}&limit=5`)])
+    return out({ claimed: true, task: c.data, guides: g.data?.guides ?? [], notes: n.data?.comments ?? [] })
   }
-  if (!mine(t)) return fail('This task is not assigned to you; claim it first.')
+  if (name === 'agent_heartbeat') {
+    const r = await api('POST', `/tasks/${args.taskId}/heartbeat`, args.leaseSeconds ? { leaseSeconds: args.leaseSeconds } : {})
+    return r.ok ? out(r.data) : fail(why(r))
+  }
   if (name === 'agent_progress') {
-    const r = await api('POST', '/comments', { recordType: 'task', recordId: t.id, body: args.note })
-    return r.ok ? out({ posted: true }) : fail(`comment failed: ${r.error?.message}`)
-  }
-  if (name === 'agent_complete_task') {
-    await api('POST', '/comments', { recordType: 'task', recordId: t.id, body: `Done: ${args.summary}` })
-    const r = await api('POST', `/tasks/${t.id}/complete`, { expectedUpdatedAt: t.updatedAt })
-    return r.ok ? out({ completed: true, completedAt: r.data?.completedAt ?? null }) : fail(`complete failed: ${r.error?.message}`)
+    const r = await api('POST', '/comments', { recordType: 'task', recordId: args.taskId, body: args.note })
+    return r.ok ? out({ posted: true }) : fail(why(r))
   }
   if (name === 'agent_release_task') {
-    await api('POST', '/comments', { recordType: 'task', recordId: t.id, body: `Released: ${args.reason}` })
-    const r = await api('PATCH', `/tasks/${t.id}`, { expectedUpdatedAt: t.updatedAt, patch: { primaryAssigneeId: null, assigneeIds: [] } })
-    return r.ok ? out({ released: true }) : fail(`release failed: ${r.error?.message}`)
+    const r = await api('POST', `/tasks/${args.taskId}/release`, { reason: args.reason })
+    return r.ok ? out({ released: true }) : fail(why(r))
+  }
+  if (name === 'agent_complete_task') {
+    const t = await api('GET', `/tasks/${args.taskId}`)
+    if (!t.ok) return fail(`task not found: ${why(t)}`)
+    if (t.data.primaryAssigneeId !== me) return fail('This task is not assigned to you; claim it first.')
+    const r = await api('POST', `/tasks/${args.taskId}/complete`, { expectedUpdatedAt: t.data.updatedAt })
+    if (!r.ok) return fail(`complete failed: ${why(r)}`)
+    // note and time are independent of each other: one round trip
+    const [note] = await Promise.all([
+      api('POST', '/comments', { recordType: 'task', recordId: args.taskId, body: `Done: ${args.summary}` }),
+      args.minutes ? api('POST', '/time', { taskId: args.taskId, minutes: args.minutes }) : null,
+    ])
+    return out({ completed: true, noteSaved: note.ok })
   }
   return fail('Unknown agent tool.')
 }

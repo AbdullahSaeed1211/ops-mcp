@@ -45,6 +45,12 @@ export const ADMIN_TOOLS = [
     ),
   },
   {
+    name: 'team_report',
+    description: 'Admin report for the last N days: per person (human or agent) tasks claimed, completed, released, lease-expired, average minutes claim to done, minutes logged. Owners and managers.',
+    inputSchema: obj({ days: { type: 'integer', minimum: 1, maximum: 90, default: 7 } }),
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: 'list_recurring',
     description: 'Tasks that repeat: cadence, next due date and assignee.',
     inputSchema: obj({}),
@@ -178,6 +184,34 @@ export async function callAdminTool(name, args, { baseUrl, token, fetchImpl = fe
     const r = await api('POST', '/tasks', body)
     if (!r.ok) return fail(`create failed: ${r.error?.message} ${JSON.stringify(r.error?.fields ?? '')}`)
     return out({ created: true, id: r.data.id, title: r.data.title, queue: !body.primaryAssigneeId, repeat: r.data.repeat, due: r.data.dueAt ? new Date(r.data.dueAt).toISOString().slice(0, 10) : null })
+  }
+
+  if (name === 'team_report') {
+    const days = args.days ?? 7
+    const iso = (ms) => new Date(ms).toISOString().slice(0, 10)
+    const from = iso(Date.now() - days * DAY)
+    const to = iso(Date.now() + DAY)
+    const text = async (path) => {
+      const res = await fetchImpl(`${baseUrl}/api/v1${path}`, { headers: { authorization: `Bearer ${token}`, origin: baseUrl }, signal: AbortSignal.timeout(30_000) })
+      return res.ok ? res.text() : null
+    }
+    const [act, time, ms] = await Promise.all([text(`/export/activity?type=task&from=${from}&to=${to}`), text(`/export/time?from=${from}&to=${to}`), members()])
+    if (act === null) return fail('Activity export needs an owner or manager token.')
+    const rows = (csv) => csv.replace(/^\uFEFF/u, '').trim().split('\n').slice(1).filter(Boolean).map((l) => l.match(/("([^"]|"")*"|[^,]*)(,|$)/gu).map((c) => c.replace(/,$/u, '').replace(/^"|"$/gu, '').replaceAll('""', '"')))
+    const kind = Object.fromEntries(ms.map((m) => [m.name, m.kind ?? 'human']))
+    const by = {}
+    const person = (n) => (by[n] ??= { kind: kind[n] ?? 'human', claimed: 0, completed: 0, released: 0, expired: 0, minutes: 0, durations: [] })
+    const claimedAt = new Map()
+    for (const [at, who, event, , id] of rows(act).reverse()) {
+      const r = person(who)
+      const ms2 = Date.parse(at)
+      if (event === 'task.claimed') { r.claimed++; claimedAt.set(id, ms2) }
+      else if (event === 'task.completed') { r.completed++; if (claimedAt.has(id)) r.durations.push((ms2 - claimedAt.get(id)) / 60_000) }
+      else if (event === 'task.released') r.released++
+      else if (event === 'task.lease_expired') r.expired++
+    }
+    if (time) for (const c of rows(time)) person(c[1]).minutes += Number(c[5]) || 0
+    return out({ days, people: Object.entries(by).map(([name, r]) => ({ name, kind: r.kind, claimed: r.claimed, completed: r.completed, released: r.released, expired: r.expired, avgMinutesToDone: r.durations.length ? +(r.durations.reduce((a, b) => a + b) / r.durations.length).toFixed(1) : null, minutesLogged: r.minutes })).sort((a, b) => b.completed - a.completed) })
   }
 
   if (name === 'list_recurring') {

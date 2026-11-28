@@ -23,13 +23,21 @@ async function loadTools(baseUrl) {
   return tools
 }
 
-function mcpFor(token, BASE_URL) {
+const AGENT_GENERATED = /^(guides_(list|get|create|update|match)|comments_list|email_(log|list)|records_(match|activity)|search_records|tasks_(get|create)|(leads|deals|contacts|organizations|projects)_get)$/u
+const profileTools = (profile, generated) => {
+  const gen = [...generated.values()].map(({ meta, ...t }) => t)
+  if (profile === 'agent') return [...AGENT_TOOLS, ...gen.filter((t) => AGENT_GENERATED.test(t.name))]
+  if (profile === 'admin') return [...ADMIN_TOOLS, ...gen.filter((t) => /^(members_|attendance_list|invitations_|billing_list|projects_|tasks_|leads_list|deals_list)/u.test(t.name))]
+  return [...AGENT_TOOLS, ...ADMIN_TOOLS, ...gen]
+}
+
+function mcpFor(token, BASE_URL, profile) {
   const server = new Server(
     { name: 'ops-crm', version: '0.1.0' },
     { capabilities: { tools: {} } },
   )
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [...AGENT_TOOLS, ...ADMIN_TOOLS, ...[...(await loadTools(BASE_URL)).values()].map(({ meta, ...t }) => t)],
+    tools: profileTools(profile, await loadTools(BASE_URL)),
   }))
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const ctx = { baseUrl: BASE_URL, token }
@@ -106,7 +114,7 @@ createServer(async (req, res) => {
   }
   if (req.method !== 'POST') return json(res, 405, { error: 'POST only (stateless)' })
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
-  const server = mcpFor(token, baseUrl)
+  const server = mcpFor(token, baseUrl, new URL(req.url, 'http://x').searchParams.get('profile') ?? 'all')
   res.on('close', () => { void transport.close(); void server.close() })
   await server.connect(transport)
   await transport.handleRequest(req, res)

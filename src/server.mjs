@@ -16,6 +16,10 @@ const caches = new Map()
 async function loadTools(baseUrl) {
   const hit = caches.get(baseUrl)
   if (hit && Date.now() - hit.at < TTL_MS) return hit.tools
+  if (hit) { void refreshTools(baseUrl).catch(() => {}); return hit.tools }
+  return refreshTools(baseUrl)
+}
+async function refreshTools(baseUrl) {
   const res = await fetch(`${baseUrl}/api/v1/openapi.json`, { signal: AbortSignal.timeout(15_000) })
   if (!res.ok) throw new Error(`openapi ${res.status}`)
   const tools = buildTools(await res.json())
@@ -79,15 +83,31 @@ const challenge = (req, res, path, error) => {
 
 // cheap upstream check so an expired OAuth token gets a real HTTP 401 and the client refreshes
 const OK = new Map()
-async function tokenValid(baseUrl, token) {
-  const key = `${baseUrl}|${token}`
-  if ((OK.get(key) ?? 0) > Date.now()) return true
+const FRESH_MS = 30_000
+const STALE_MS = 10 * 60_000
+async function checkUpstream(baseUrl, token, key) {
   const res = await fetch(`${baseUrl}/api/v1/me`, { headers: { authorization: `Bearer ${token}`, origin: baseUrl }, signal: AbortSignal.timeout(10_000) })
-  if (res.status === 401) return false
-  OK.set(key, Date.now() + 30_000)
+  if (res.status === 401) { OK.delete(key); return false }
+  OK.set(key, Date.now())
   if (OK.size > 5000) OK.clear()
   return true
 }
+// known-good tokens never wait: a stale entry answers now and refreshes in the background
+async function tokenValid(baseUrl, token) {
+  const key = `${baseUrl}|${token}`
+  const seen = OK.get(key)
+  if (seen !== undefined && Date.now() - seen < FRESH_MS) return true
+  if (seen !== undefined && Date.now() - seen < STALE_MS) { void checkUpstream(baseUrl, token, key).catch(() => {}); return true }
+  return checkUpstream(baseUrl, token, key)
+}
+
+// keep CRM Worker isolates warm (a cold one takes seconds) and the tool list ready
+const warm = () => Object.values(TENANTS).forEach((base) => {
+  void fetch(`${base}/api/v1/me`, { signal: AbortSignal.timeout(15_000) }).catch(() => {})
+  void loadTools(base).catch(() => {})
+})
+setInterval(warm, 20_000).unref()
+warm()
 
 createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://x')

@@ -101,14 +101,6 @@ async function tokenValid(baseUrl, token) {
   return checkUpstream(baseUrl, token, key)
 }
 
-// keep CRM Worker isolates warm (a cold one takes seconds) and the tool list ready
-const warm = () => Object.values(TENANTS).forEach((base) => {
-  void fetch(`${base}/api/v1/me`, { signal: AbortSignal.timeout(15_000) }).catch(() => {})
-  void loadTools(base).catch(() => {})
-})
-setInterval(warm, 20_000).unref()
-warm()
-
 createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://x')
   const wk = /^\/\.well-known\/oauth-protected-resource(\/(?:t\/([a-z0-9-]+)\/)?mcp)?$/u.exec(pathname)

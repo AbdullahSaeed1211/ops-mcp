@@ -36,7 +36,7 @@ async function work(name, token) {
     if (!mine.length) break
     const res = await call(c, 'agent_claim_task', { taskId: mine[0].id })
     if (!res.claimed) { lost++; continue }
-    if (res.guides.length) withGuide++
+    if (res.guides?.status === "ok" && res.guides.items.length) withGuide++
     log.push({ name, title: res.task.title, id: res.task.id })
     await call(c, 'agent_progress', { taskId: res.task.id, note: `${name}: working` })
     await call(c, 'agent_complete_task', { taskId: res.task.id, summary: `${name} finished`, minutes: 5 })

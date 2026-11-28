@@ -78,8 +78,8 @@ export async function callAgentTool(name, args, { baseUrl, token, fetchImpl = fe
     const c = await api('POST', `/tasks/${args.taskId}/claim`, args.leaseSeconds ? { leaseSeconds: args.leaseSeconds } : {})
     if (c.status === 409) return out({ claimed: false, reason: 'held by someone else or lost the race; peek again' })
     if (!c.ok) return fail(`claim failed: ${why(c)}`)
-    const [g, n] = await Promise.all([api('GET', `/guides/match?taskId=${args.taskId}`), api('GET', `/comments?recordType=task&recordId=${args.taskId}&limit=5`)])
-    return out({ claimed: true, task: c.data, guides: g.data?.guides ?? [], notes: n.data?.comments ?? [] })
+    const { guides, notes, ...task } = c.data
+    return out({ claimed: true, task, guides, notes })
   }
   if (name === 'agent_heartbeat') {
     const r = await api('POST', `/tasks/${args.taskId}/heartbeat`, args.leaseSeconds ? { leaseSeconds: args.leaseSeconds } : {})
@@ -94,17 +94,9 @@ export async function callAgentTool(name, args, { baseUrl, token, fetchImpl = fe
     return r.ok ? out({ released: true }) : fail(why(r))
   }
   if (name === 'agent_complete_task') {
-    const t = await api('GET', `/tasks/${args.taskId}`)
-    if (!t.ok) return fail(`task not found: ${why(t)}`)
-    if (t.data.primaryAssigneeId !== me) return fail('This task is not assigned to you; claim it first.')
-    const r = await api('POST', `/tasks/${args.taskId}/complete`, { expectedUpdatedAt: t.data.updatedAt })
-    if (!r.ok) return fail(`complete failed: ${why(r)}`)
-    // note and time are independent of each other: one round trip
-    const [note] = await Promise.all([
-      api('POST', '/comments', { recordType: 'task', recordId: args.taskId, body: `Done: ${args.summary}` }),
-      args.minutes ? api('POST', '/time', { taskId: args.taskId, minutes: args.minutes }) : null,
-    ])
-    return out({ completed: true, noteSaved: note.ok })
+    const body = { note: `Done: ${args.summary}`.slice(0, 4000), ...(args.minutes ? { minutes: args.minutes } : {}) }
+    const r = await api('POST', `/tasks/${args.taskId}/complete`, body)
+    return r.ok ? out(r.data) : fail(`complete failed: ${why(r)}`)
   }
   return fail('Unknown agent tool.')
 }

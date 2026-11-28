@@ -93,7 +93,9 @@ export async function callAgencyTool(name, args, ctx) {
   }
 
   if (name === 'client_status') {
-    const orgs = await api('GET', `/organizations?limit=5&q=${encodeURIComponent(args.client)}`)
+    // the name search cannot match an id, so look the id up directly first
+    const byId = await api('GET', `/organizations/${encodeURIComponent(args.client)}`)
+    const orgs = byId.ok ? { ok: true, data: { records: [byId.data] } } : await api('GET', `/organizations?limit=5&q=${encodeURIComponent(args.client)}`)
     if (!orgs.ok) return fail(why(orgs))
     const exact = orgs.data.records.filter((o) => o.id === args.client || o.name.toLowerCase() === String(args.client).trim().toLowerCase())
     const hits = exact.length ? exact : orgs.data.records

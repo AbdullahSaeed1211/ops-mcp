@@ -2,12 +2,20 @@
   "name": "ops-mcp",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.20.0"
+    "@cfworker/json-schema": "^4.1.7",
+    "@hono/node-server": "^2.1.11",
+    "@modelcontextprotocol/sdk": "^1.20.0",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.0"
   }
 }

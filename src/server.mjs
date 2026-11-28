@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { buildTools, callTool } from './tools.mjs'
 import { AGENT_TOOLS, callAgentTool, isAgentTool } from './agent.mjs'
+import { ADMIN_TOOLS, callAdminTool, isAdminTool } from './admin.mjs'
 
 const DEFAULT_URL = (process.env.OPS_API_URL ?? 'https://crm.example.com').replace(/\/$/u, '')
 // slug -> CRM origin; one entry per tenant, from TENANTS='{"slug":"https://crm.example.com"}'
@@ -28,10 +29,17 @@ function mcpFor(token, BASE_URL) {
     { capabilities: { tools: {} } },
   )
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [...AGENT_TOOLS, ...[...(await loadTools(BASE_URL)).values()].map(({ meta, ...t }) => t)],
+    tools: [...AGENT_TOOLS, ...ADMIN_TOOLS, ...[...(await loadTools(BASE_URL)).values()].map(({ meta, ...t }) => t)],
   }))
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const ctx = { baseUrl: BASE_URL, token }
+    if (isAdminTool(req.params.name)) {
+      try {
+        return await callAdminTool(req.params.name, req.params.arguments ?? {}, ctx)
+      } catch (e) {
+        return { isError: true, content: [{ type: 'text', text: `Request failed: ${e.message}` }] }
+      }
+    }
     if (isAgentTool(req.params.name)) {
       try {
         return await callAgentTool(req.params.name, req.params.arguments ?? {}, ctx)
@@ -54,8 +62,33 @@ const json = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
 }
 
+// RFC 9728 resource metadata; the tenant CRM is the authorization server
+const publicOrigin = (req) => process.env.PUBLIC_URL ?? `${req.headers['x-forwarded-proto'] ?? 'http'}://${req.headers.host}`
+const challenge = (req, res, path, error) => {
+  const meta = `${publicOrigin(req)}/.well-known/oauth-protected-resource${path}`
+  res.setHeader('www-authenticate', `Bearer resource_metadata="${meta}"${error ? `, error="invalid_token"` : ''}`)
+}
+
+// cheap upstream check so an expired OAuth token gets a real HTTP 401 and the client refreshes
+const OK = new Map()
+async function tokenValid(baseUrl, token) {
+  const key = `${baseUrl}|${token}`
+  if ((OK.get(key) ?? 0) > Date.now()) return true
+  const res = await fetch(`${baseUrl}/api/v1/nav/counts`, { headers: { authorization: `Bearer ${token}`, origin: baseUrl }, signal: AbortSignal.timeout(10_000) })
+  if (res.status === 401) return false
+  OK.set(key, Date.now() + 30_000)
+  if (OK.size > 5000) OK.clear()
+  return true
+}
+
 createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://x')
+  const wk = /^\/\.well-known\/oauth-protected-resource(\/(?:t\/([a-z0-9-]+)\/)?mcp)?$/u.exec(pathname)
+  if (wk) {
+    const tenant = wk[2] ?? 'default'
+    if (!TENANTS[tenant]) return json(res, 404, { error: 'unknown tenant' })
+    return json(res, 200, { resource: `${publicOrigin(req)}${wk[1] ?? '/mcp'}`, authorization_servers: [TENANTS[tenant]], bearer_methods_supported: ['header'], scopes_supported: ['full_access', 'read_only'] })
+  }
   if (pathname === '/health') return json(res, 200, { status: 'ok', tenants: Object.keys(TENANTS).length })
   const m = /^\/(?:t\/([a-z0-9-]+)\/)?mcp$/u.exec(pathname)
   if (!m) return json(res, 404, { error: 'not found' })
@@ -64,8 +97,12 @@ createServer(async (req, res) => {
   const auth = req.headers.authorization ?? ''
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : ''
   if (!token.startsWith('ops_')) {
-    res.setHeader('www-authenticate', 'Bearer')
-    return json(res, 401, { error: 'Send Authorization: Bearer <CRM API token> (Settings, Profile).' })
+    challenge(req, res, pathname)
+    return json(res, 401, { error: 'Authorize through OAuth, or send Authorization: Bearer <CRM API token>.' })
+  }
+  if (!(await tokenValid(baseUrl, token).catch(() => true))) {
+    challenge(req, res, pathname, true)
+    return json(res, 401, { error: 'invalid_token' })
   }
   if (req.method !== 'POST') return json(res, 405, { error: 'POST only (stateless)' })
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })

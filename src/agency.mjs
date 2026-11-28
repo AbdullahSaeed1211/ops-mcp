@@ -5,6 +5,7 @@ const obj = (properties, required = []) => ({ type: 'object', properties, ...(re
 const str = (description) => ({ type: 'string', description })
 const OPEN = 'backlog,open,active,waiting'
 const DAY = 86_400_000
+const BULK_PARALLEL = 8
 
 export const AGENCY_TOOLS = [
   {
@@ -23,6 +24,11 @@ export const AGENCY_TOOLS = [
     description: 'One client at a glance by organization name: projects, open and overdue tasks, and the latest email.',
     inputSchema: obj({ client: str('Organization name (or id)') }, ['client']),
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'tasks_bulk_complete',
+    description: 'Complete many tasks in one call (up to 200 ids, eight at a time). Returns a result per id, so partial failures are visible. Safe to retry: a task already done by you with the same note reports alreadyDone.',
+    inputSchema: obj({ taskIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 200, description: 'Task ids' }, note: str('Optional note posted on every task') }, ['taskIds']),
   },
 ]
 
@@ -119,6 +125,22 @@ export async function callAgencyTool(name, args, ctx) {
       }),
       lastEmail: last ? { subject: last.subject, at: last.sentAt ?? last.createdAt ?? null } : null,
     })
+  }
+  if (name === 'tasks_bulk_complete') {
+    const ids = [...new Set(args.taskIds)]
+    const body = args.note ? { note: args.note.slice(0, 4000) } : {}
+    const results = []
+    let next = 0
+    await Promise.all(Array.from({ length: Math.min(BULK_PARALLEL, ids.length) }, async () => {
+      while (next < ids.length) {
+        const id = ids[next++]
+        const r = await api('POST', `/tasks/${encodeURIComponent(id)}/complete`, body)
+        results.push(r.ok ? { id, done: true, ...(r.data?.alreadyDone ? { alreadyDone: true } : {}) } : { id, done: false, error: why(r) })
+      }
+    }))
+    const done = results.filter((r) => r.done).length
+    const res = out({ done, failed: results.length - done, results })
+    return done ? res : { ...res, isError: true }
   }
   return fail('Unknown tool.')
 }

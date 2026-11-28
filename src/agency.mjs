@@ -1,4 +1,5 @@
 import { crmClient } from './crm.mjs'
+import { callAdminTool } from './admin.mjs'
 
 // Agency workflow tools composed from the CRM API: each runs its CRM calls in as few sequential steps as possible.
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) })
@@ -29,6 +30,16 @@ export const AGENCY_TOOLS = [
     name: 'tasks_bulk_complete',
     description: 'Complete many tasks in one call (up to 200 ids, eight at a time). Returns a result per id, so partial failures are visible. Safe to retry: a task already done by you with the same note reports alreadyDone.',
     inputSchema: obj({ taskIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 200, description: 'Task ids' }, note: str('Optional note posted on every task') }, ['taskIds']),
+  },
+  {
+    name: 'tasks_bulk_assign',
+    description: 'Give many tasks to one person in one call (up to 200 ids, eight at a time). Returns a result per id.',
+    inputSchema: obj({ taskIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 200, description: 'Task ids' }, assignee: str('Person name or id') }, ['taskIds', 'assignee']),
+  },
+  {
+    name: 'tasks_bulk_create',
+    description: 'Create many tasks in one call (up to 200, eight at a time). Each item takes the same fields as create_task. Returns a result per item, in order. Not safe to retry whole: re-send only the failed items.',
+    inputSchema: obj({ tasks: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'object', properties: { title: str('Task title'), description: str('Details'), priority: str('low, medium, high or urgent'), projectId: str('Project id'), assignee: str('Person name or id; leave out for the queue'), dueDate: str('YYYY-MM-DD'), repeat: str('none, daily, weekly, biweekly, monthly, quarterly or yearly') }, required: ['title'] } } }, ['tasks']),
   },
 ]
 
@@ -126,16 +137,28 @@ export async function callAgencyTool(name, args, ctx) {
       lastEmail: last ? { subject: last.subject, at: last.sentAt ?? last.createdAt ?? null } : null,
     })
   }
-  if (name === 'tasks_bulk_complete') {
-    const ids = [...new Set(args.taskIds)]
-    const body = args.note ? { note: args.note.slice(0, 4000) } : {}
-    const results = []
+  if (name === 'tasks_bulk_complete' || name === 'tasks_bulk_assign' || name === 'tasks_bulk_create') {
+    const create = name === 'tasks_bulk_create'
+    const items = create ? args.tasks : [...new Set(args.taskIds)]
+    const run = {
+      tasks_bulk_complete: async (id) => {
+        const r = await api('POST', `/tasks/${encodeURIComponent(id)}/complete`, args.note ? { note: args.note.slice(0, 4000) } : {})
+        return r.ok ? { done: true, ...(r.data?.alreadyDone ? { alreadyDone: true } : {}) } : { done: false, error: why(r) }
+      },
+      tasks_bulk_assign: async (id) => viaAdmin('assign_task', { taskId: id, assignee: args.assignee }),
+      tasks_bulk_create: async (task) => viaAdmin('create_task', task),
+    }[name]
+    const viaAdmin = async (tool, a) => {
+      const r = await callAdminTool(tool, a, ctx)
+      const text = r.content[0].text
+      return r.isError ? { done: false, error: text } : { done: true, ...(create ? { id: JSON.parse(text).id } : {}) }
+    }
+    const results = new Array(items.length)
     let next = 0
-    await Promise.all(Array.from({ length: Math.min(BULK_PARALLEL, ids.length) }, async () => {
-      while (next < ids.length) {
-        const id = ids[next++]
-        const r = await api('POST', `/tasks/${encodeURIComponent(id)}/complete`, body)
-        results.push(r.ok ? { id, done: true, ...(r.data?.alreadyDone ? { alreadyDone: true } : {}) } : { id, done: false, error: why(r) })
+    await Promise.all(Array.from({ length: Math.min(BULK_PARALLEL, items.length) }, async () => {
+      while (next < items.length) {
+        const at = next++
+        results[at] = { ...(create ? { title: items[at].title } : { id: items[at] }), ...(await run(items[at])) }
       }
     }))
     const done = results.filter((r) => r.done).length

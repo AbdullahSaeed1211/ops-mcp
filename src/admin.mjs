@@ -1,3 +1,5 @@
+import { crmClient } from './crm.mjs'
+
 // Conversational team tools composed from the CRM API: names in, lean answers out.
 const obj = (properties, required = []) => ({ type: 'object', properties, ...(required.length ? { required } : {}) })
 const str = (description) => ({ type: 'string', description })
@@ -62,41 +64,16 @@ export const isAdminTool = (name) => ADMIN_TOOLS.some((t) => t.name === name)
 
 const DAY = 86_400_000
 
-export async function callAdminTool(name, args, { baseUrl, token, fetchImpl = fetch }) {
-  const api = async (method, path, body) => {
-    const res = await fetchImpl(`${baseUrl}/api/v1${path}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', origin: baseUrl },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    })
-    const json = await res.json().catch(() => ({}))
-    return { status: res.status, ok: res.ok && json.ok !== false, data: json.data, error: json.error }
-  }
+export async function callAdminTool(name, args, ctx) {
+  const { api, why, members, pick, listAll } = crmClient(ctx)
+  const { baseUrl, token, fetchImpl = fetch } = ctx
   const out = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v) }] })
   const fail = (t) => ({ isError: true, content: [{ type: 'text', text: t }] })
-  const members = async () => (await api('GET', '/members')).data?.records?.filter((m) => m.active) ?? []
-  const pick = (list, who) => {
-    const q = String(who).trim().toLowerCase()
-    const exact = list.filter((m) => m.id === who || m.name.toLowerCase() === q || m.email?.toLowerCase() === q)
-    const hits = exact.length ? exact : list.filter((m) => m.name.toLowerCase().includes(q))
-    return hits.length === 1 ? { member: hits[0] } : { error: hits.length ? `Ambiguous "${who}": ${hits.map((m) => m.name).join(', ')}` : `No active member matches "${who}"` }
-  }
   const toMs = (v) => {
     const ms = /^\d{4}-\d{2}-\d{2}$/u.test(v) ? Date.parse(`${v}T00:00:00Z`) : Date.parse(v)
     return Number.isNaN(ms) ? null : ms
   }
   const OPEN = 'backlog,open,active,waiting'
-  // first page tells the total; the rest load in parallel
-  const listAll = async (query) => {
-    const first = await api('GET', `/tasks?limit=100&page=1&${query}`)
-    if (!first.ok) return { error: first.error?.message ?? `HTTP ${first.status}` }
-    const pages = Math.min(Math.ceil((first.data.total ?? 0) / 100), 10)
-    const rest = await Promise.all(Array.from({ length: Math.max(pages - 1, 0) }, (_, i) => api('GET', `/tasks?limit=100&page=${i + 2}&${query}`)))
-    const bad = rest.find((r) => !r.ok)
-    if (bad) return { error: bad.error?.message ?? `HTTP ${bad.status}` }
-    return { rows: [first, ...rest].flatMap((r) => r.data.records), total: first.data.total ?? 0 }
-  }
 
   if (name === 'team_status') {
     const [ms, att] = await Promise.all([members(), api('GET', '/attendance?view=team&limit=100')])
@@ -112,7 +89,11 @@ export async function callAdminTool(name, args, { baseUrl, token, fetchImpl = fe
   }
 
   if (name === 'whats_due') {
-    const ms = await members()
+    const now = Date.now()
+    const horizon = now + (args.withinHours ?? 48) * 3_600_000
+    const dayStart = now - (now % DAY)
+    const [ms, t] = await Promise.all([members(), listAll('/tasks', `stageCategory=${OPEN}&dueBefore=${horizon}&sort=due`)])
+    if (t.error) return fail(t.error)
     const names = Object.fromEntries(ms.map((m) => [m.id, m.name]))
     let who = null
     if (args.assignee) {
@@ -120,11 +101,6 @@ export async function callAdminTool(name, args, { baseUrl, token, fetchImpl = fe
       if (p.error) return fail(p.error)
       who = p.member.id
     }
-    const now = Date.now()
-    const horizon = now + (args.withinHours ?? 48) * 3_600_000
-    const dayStart = now - (now % DAY)
-    const t = await listAll(`stageCategory=${OPEN}&dueBefore=${horizon}&sort=due${who ? `&assigneeId=${who}` : ''}`)
-    if (t.error) return fail(t.error)
     const open = t.rows.filter((x) => x.dueAt && x.dueAt < horizon && (!who || x.primaryAssigneeId === who))
     const row = (x) => ({ id: x.id, title: x.title, priority: x.priority, due: new Date(x.dueAt).toISOString().slice(0, 16), assignee: names[x.primaryAssigneeId] ?? null, repeat: x.repeat && x.repeat !== 'none' ? x.repeat : undefined })
     const by = (f) => open.filter(f).sort((a, b) => a.dueAt - b.dueAt).map(row)
@@ -132,7 +108,7 @@ export async function callAdminTool(name, args, { baseUrl, token, fetchImpl = fe
   }
 
   if (name === 'whats_pending') {
-    const [t, ms] = await Promise.all([listAll(`stageCategory=${OPEN}`), members()])
+    const [t, ms] = await Promise.all([listAll('/tasks', `stageCategory=${OPEN}`), members()])
     if (t.error) return fail(t.error)
     const names = Object.fromEntries(ms.map((m) => [m.id, m.name]))
     const open = t.rows
@@ -211,7 +187,7 @@ export async function callAdminTool(name, args, { baseUrl, token, fetchImpl = fe
   }
 
   if (name === 'list_recurring') {
-    const [t, ms] = await Promise.all([listAll(`stageCategory=${OPEN}`), members()])
+    const [t, ms] = await Promise.all([listAll('/tasks', `stageCategory=${OPEN}`), members()])
     if (t.error) return fail(t.error)
     const names = Object.fromEntries(ms.map((m) => [m.id, m.name]))
     const rows = t.rows.filter((x) => x.repeat && x.repeat !== 'none' && !x.completedAt)

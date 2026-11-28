@@ -5,6 +5,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { buildTools, callTool } from './tools.mjs'
 import { AGENT_TOOLS, callAgentTool, isAgentTool } from './agent.mjs'
 import { ADMIN_TOOLS, callAdminTool, isAdminTool } from './admin.mjs'
+import { AGENCY_TOOLS, callAgencyTool, isAgencyTool } from './agency.mjs'
 
 const DEFAULT_URL = (process.env.OPS_API_URL ?? 'https://crm.example.com').replace(/\/$/u, '')
 // slug -> CRM origin; one entry per tenant, from TENANTS='{"slug":"https://crm.example.com"}'
@@ -30,9 +31,9 @@ async function refreshTools(baseUrl) {
 const AGENT_GENERATED = /^(guides_(list|get|create|update|match)|comments_list|email_(log|list)|records_(match|activity)|search_records|tasks_(get|create)|(leads|deals|contacts|organizations|projects)_get)$/u
 const profileTools = (profile, generated) => {
   const gen = [...generated.values()].map(({ meta, ...t }) => t)
-  if (profile === 'agent') return [...AGENT_TOOLS, ...gen.filter((t) => AGENT_GENERATED.test(t.name))]
-  if (profile === 'admin') return [...ADMIN_TOOLS, ...gen.filter((t) => /^(members_|attendance_list|invitations_|billing_list|projects_|tasks_|leads_list|deals_list)/u.test(t.name))]
-  return [...AGENT_TOOLS, ...ADMIN_TOOLS, ...gen]
+  if (profile === 'agent') return [...AGENT_TOOLS, AGENCY_TOOLS[0], ...gen.filter((t) => AGENT_GENERATED.test(t.name))]
+  if (profile === 'admin') return [...ADMIN_TOOLS, ...AGENCY_TOOLS.slice(1), ...gen.filter((t) => /^(members_|attendance_list|invitations_|billing_list|projects_|tasks_|leads_list|deals_list)/u.test(t.name))]
+  return [...AGENT_TOOLS, ...ADMIN_TOOLS, ...AGENCY_TOOLS, ...gen]
 }
 
 function mcpFor(token, BASE_URL, profile) {
@@ -44,28 +45,33 @@ function mcpFor(token, BASE_URL, profile) {
     tools: profileTools(profile, await loadTools(BASE_URL)),
   }))
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
-    const ctx = { baseUrl: BASE_URL, token }
-    if (isAdminTool(req.params.name)) {
-      try {
-        return await callAdminTool(req.params.name, req.params.arguments ?? {}, ctx)
-      } catch (e) {
-        return { isError: true, content: [{ type: 'text', text: `Request failed: ${e.message}` }] }
-      }
+    const { name } = req.params
+    const args = req.params.arguments ?? {}
+    // count CRM round trips per tool call; reported in _meta and the log line
+    const trace = { calls: 0, crmMs: 0 }
+    const fetchImpl = async (...a) => {
+      const t = performance.now()
+      trace.calls++
+      try { return await fetch(...a) } finally { trace.crmMs += performance.now() - t }
     }
-    if (isAgentTool(req.params.name)) {
-      try {
-        return await callAgentTool(req.params.name, req.params.arguments ?? {}, ctx)
-      } catch (e) {
-        return { isError: true, content: [{ type: 'text', text: `Request failed: ${e.message}` }] }
-      }
-    }
-    const tool = (await loadTools(BASE_URL)).get(req.params.name)
-    if (!tool) return { isError: true, content: [{ type: 'text', text: 'Unknown tool.' }] }
+    const ctx = { baseUrl: BASE_URL, token, fetchImpl }
+    const t0 = performance.now()
+    let result
     try {
-      return await callTool(tool, req.params.arguments ?? {}, { baseUrl: BASE_URL, token })
+      if (isAdminTool(name)) result = await callAdminTool(name, args, ctx)
+      else if (isAgencyTool(name)) result = await callAgencyTool(name, args, ctx)
+      else if (isAgentTool(name)) result = await callAgentTool(name, args, ctx)
+      else {
+        const tool = (await loadTools(BASE_URL)).get(name)
+        result = tool ? await callTool(tool, args, ctx) : { isError: true, content: [{ type: 'text', text: 'Unknown tool.' }] }
+      }
     } catch (e) {
-      return { isError: true, content: [{ type: 'text', text: `Request failed: ${e.message}` }] }
+      result = { isError: true, content: [{ type: 'text', text: `Request failed: ${e.message}` }] }
     }
+    const ms = Math.round(performance.now() - t0)
+    const crmMs = Math.round(trace.crmMs)
+    if (process.env.TRACE_CALLS !== '0') console.log(JSON.stringify({ tool: name, ms, crmCalls: trace.calls, crmMs, err: result.isError === true }))
+    return { ...result, _meta: { crmCalls: trace.calls, ms } }
   })
   return server
 }

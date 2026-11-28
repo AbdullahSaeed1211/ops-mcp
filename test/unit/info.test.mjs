@@ -62,3 +62,14 @@ test('what_can_i_do fails clearly when the token is rejected', async () => {
   crm.override('GET', '/me', () => ({ status: 401, body: { ok: false, error: { message: 'Sign in to use the API.' } } }))
   assert.equal((await run(crm)).isError, true)
 })
+
+test('what_can_i_do separates a granted capability whose feature is not set up', async () => {
+  const crm = createFakeCrm()
+  const data = { ...CAPS, can: { ...CAPS.can, sendEmail: true, sendSms: true }, features: { calling: false, email: true, sms: false } }
+  crm.override('GET', '/capabilities', () => ({ status: 200, body: { ok: true, data } }))
+  const r = parsed(await run(crm))
+  assert.ok(r.allowed.includes('send email from a record'))
+  assert.ok(!r.allowed.includes('send text messages'))
+  assert.equal(r.notSetUp.length, 1)
+  assert.match(r.notSetUp[0], /send text messages: your role allows it, but this workspace has not set it up/u)
+})

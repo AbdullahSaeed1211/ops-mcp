@@ -64,6 +64,8 @@ const CAN = {
   manageMembers: 'add and change team members and agent tokens',
   manageSettings: 'change workspace settings',
 }
+// a capability the CRM grants to every active member still needs its feature switched on in the workspace
+const NEEDS_FEATURE = { sendEmail: 'email', sendSms: 'sms', placeCalls: 'calling' }
 const AREAS = {
   'Your day and clients': ['my_day', 'client_status', 'record_context', 'create_task', 'setup_overview', 'what_can_i_do'],
   'Agent work queue': ['agent_whoami', 'agent_queue_peek', 'agent_claim_task', 'agent_heartbeat', 'agent_progress', 'agent_complete_task', 'agent_release_task', 'review_handoff'],
@@ -108,11 +110,14 @@ export async function callStaffTool(name, args, ctx) {
     const names = ctx.toolNames ?? []
     const { grouped, other } = byArea(names)
     const can = caps.ok ? caps.data.can ?? {} : {}
+    const features = caps.ok ? caps.data.features ?? {} : {}
     const known = Object.keys(CAN).filter((k) => typeof can[k] === 'boolean')
+    const off = (k) => can[k] && features[NEEDS_FEATURE[k]] === false
     return out({
       you: caps.ok ? caps.data.actor : { id: me.data.id, name: me.data.name, role: me.data.role, kind: me.data.kind, readOnly: me.data.readOnly },
       ...(caps.ok ? { workspace: caps.data.workspace, features: caps.data.features, limits: caps.data.limits } : {}),
-      allowed: known.filter((k) => can[k]).map((k) => CAN[k]),
+      allowed: known.filter((k) => can[k] && !off(k)).map((k) => CAN[k]),
+      ...(known.some(off) ? { notSetUp: known.filter(off).map((k) => `${CAN[k]}: your role allows it, but this workspace has not set it up`) } : {}),
       notAllowed: known.filter((k) => !can[k]).map((k) => CAN[k]),
       ...(caps.ok ? {} : { note: 'This CRM does not publish a capabilities report, so permissions are not listed. Your role decides most limits; a tool the CRM refuses will say so.' }),
       tools: { connection: ctx.profile ?? null, total: names.length, byArea: grouped, ...(other ? { otherTools: other } : {}), ...(ctx.profile && ctx.profile !== 'full' ? { more: 'Connect with profile=full to reach every CRM operation as a tool.' } : {}) },

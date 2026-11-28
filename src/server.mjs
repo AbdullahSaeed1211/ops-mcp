@@ -82,7 +82,7 @@ const OK = new Map()
 async function tokenValid(baseUrl, token) {
   const key = `${baseUrl}|${token}`
   if ((OK.get(key) ?? 0) > Date.now()) return true
-  const res = await fetch(`${baseUrl}/api/v1/nav/counts`, { headers: { authorization: `Bearer ${token}`, origin: baseUrl }, signal: AbortSignal.timeout(10_000) })
+  const res = await fetch(`${baseUrl}/api/v1/me`, { headers: { authorization: `Bearer ${token}`, origin: baseUrl }, signal: AbortSignal.timeout(10_000) })
   if (res.status === 401) return false
   OK.set(key, Date.now() + 30_000)
   if (OK.size > 5000) OK.clear()

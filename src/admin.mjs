@@ -86,20 +86,16 @@ export async function callAdminTool(name, args, { baseUrl, token, fetchImpl = fe
     const ms = /^\d{4}-\d{2}-\d{2}$/u.test(v) ? Date.parse(`${v}T00:00:00Z`) : Date.parse(v)
     return Number.isNaN(ms) ? null : ms
   }
-  const allTasks = async () => {
-    const rows = []
-    for (let page = 1; page <= 5; page++) {
-      const r = await api('GET', `/tasks?limit=100&page=${page}`)
-      if (!r.ok) return { error: r.error?.message ?? `HTTP ${r.status}` }
-      rows.push(...r.data.records)
-      if (!r.data.hasMore) break
-    }
-    return { rows }
-  }
-  // rows from the list may lack stage info; read the few that matter
-  const openOnly = async (rows) => {
-    const full = await Promise.all(rows.map(async (t) => (t.stageCategory !== undefined ? t : (await api('GET', `/tasks/${t.id}`)).data)))
-    return full.filter((t) => t && !t.completedAt && !['done_success', 'done_failure', 'cancelled'].includes(t.stageCategory))
+  const OPEN = 'backlog,open,active,waiting'
+  // first page tells the total; the rest load in parallel
+  const listAll = async (query) => {
+    const first = await api('GET', `/tasks?limit=100&page=1&${query}`)
+    if (!first.ok) return { error: first.error?.message ?? `HTTP ${first.status}` }
+    const pages = Math.min(Math.ceil((first.data.total ?? 0) / 100), 10)
+    const rest = await Promise.all(Array.from({ length: Math.max(pages - 1, 0) }, (_, i) => api('GET', `/tasks?limit=100&page=${i + 2}&${query}`)))
+    const bad = rest.find((r) => !r.ok)
+    if (bad) return { error: bad.error?.message ?? `HTTP ${bad.status}` }
+    return { rows: [first, ...rest].flatMap((r) => r.data.records), total: first.data.total ?? 0 }
   }
 
   if (name === 'team_status') {
@@ -116,8 +112,7 @@ export async function callAdminTool(name, args, { baseUrl, token, fetchImpl = fe
   }
 
   if (name === 'whats_due') {
-    const [t, ms] = await Promise.all([allTasks(), members()])
-    if (t.error) return fail(t.error)
+    const ms = await members()
     const names = Object.fromEntries(ms.map((m) => [m.id, m.name]))
     let who = null
     if (args.assignee) {
@@ -128,18 +123,19 @@ export async function callAdminTool(name, args, { baseUrl, token, fetchImpl = fe
     const now = Date.now()
     const horizon = now + (args.withinHours ?? 48) * 3_600_000
     const dayStart = now - (now % DAY)
-    const due = t.rows.filter((x) => x.dueAt && x.dueAt < horizon && (!who || x.primaryAssigneeId === who))
-    const open = await openOnly(due)
+    const t = await listAll(`stageCategory=${OPEN}&dueBefore=${horizon}&sort=due${who ? `&assigneeId=${who}` : ''}`)
+    if (t.error) return fail(t.error)
+    const open = t.rows.filter((x) => x.dueAt && x.dueAt < horizon && (!who || x.primaryAssigneeId === who))
     const row = (x) => ({ id: x.id, title: x.title, priority: x.priority, due: new Date(x.dueAt).toISOString().slice(0, 16), assignee: names[x.primaryAssigneeId] ?? null, repeat: x.repeat && x.repeat !== 'none' ? x.repeat : undefined })
     const by = (f) => open.filter(f).sort((a, b) => a.dueAt - b.dueAt).map(row)
     return out({ overdue: by((x) => x.dueAt < dayStart), today: by((x) => x.dueAt >= dayStart && x.dueAt < dayStart + DAY), upcoming: by((x) => x.dueAt >= dayStart + DAY) })
   }
 
   if (name === 'whats_pending') {
-    const [t, ms] = await Promise.all([allTasks(), members()])
+    const [t, ms] = await Promise.all([listAll(`stageCategory=${OPEN}`), members()])
     if (t.error) return fail(t.error)
     const names = Object.fromEntries(ms.map((m) => [m.id, m.name]))
-    const open = await openOnly(t.rows)
+    const open = t.rows
     const now = Date.now()
     const per = {}
     let unassigned = 0
@@ -215,11 +211,10 @@ export async function callAdminTool(name, args, { baseUrl, token, fetchImpl = fe
   }
 
   if (name === 'list_recurring') {
-    const [t, ms] = await Promise.all([allTasks(), members()])
+    const [t, ms] = await Promise.all([listAll(`stageCategory=${OPEN}`), members()])
     if (t.error) return fail(t.error)
     const names = Object.fromEntries(ms.map((m) => [m.id, m.name]))
-    const rep = await Promise.all(t.rows.map(async (x) => (x.repeat !== undefined ? x : (await api('GET', `/tasks/${x.id}`)).data)))
-    const rows = rep.filter((x) => x && x.repeat && x.repeat !== 'none' && !x.completedAt)
+    const rows = t.rows.filter((x) => x.repeat && x.repeat !== 'none' && !x.completedAt)
     return out({ recurring: rows.map((x) => ({ id: x.id, title: x.title, repeat: x.repeat, nextDue: x.dueAt ? new Date(x.dueAt).toISOString().slice(0, 10) : null, assignee: names[x.primaryAssigneeId] ?? null })) })
   }
   return fail('Unknown tool.')

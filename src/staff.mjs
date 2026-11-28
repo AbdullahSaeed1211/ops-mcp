@@ -33,6 +33,12 @@ export const STAFF_TOOLS = [
     ),
   },
   {
+    name: 'what_can_i_do',
+    description: 'Call this first. Who you are, what this workspace allows you to do (and not), the features it has on, and which tools this connection offers, grouped by area, with things to try. Reads what the CRM enforces; an older CRM without that report falls back to your role.',
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: 'setup_overview',
     description: 'What this workspace already uses and what it could be set up to do: leads, pipeline, clients, projects, tasks and the agent queue, billing, written procedures, calling. Each area says what exists and what to ask for next.',
     inputSchema: obj({}),
@@ -41,6 +47,44 @@ export const STAFF_TOOLS = [
 ]
 
 export const isStaffTool = (name) => STAFF_TOOLS.some((t) => t.name === name)
+
+// what each CRM capability means for the person asking, in plain words
+const CAN = {
+  createRecords: 'create leads, contacts, tasks and other records',
+  assignWork: 'assign work to other people',
+  claimQueue: 'claim tasks from the agent work queue',
+  sendEmail: 'send email from a record',
+  sendSms: 'send text messages',
+  placeCalls: 'place calls from the browser dialer (tools cannot place calls: use call_list and request_call)',
+  seeTeam: 'see team attendance and team-wide activity',
+  billing: 'create, send and track quotes and invoices',
+  reports: 'see reports and download activity and time exports',
+  importExport: 'import and export CSV data',
+  archiveRestore: 'archive and restore records',
+  manageMembers: 'add and change team members and agent tokens',
+  manageSettings: 'change workspace settings',
+}
+const AREAS = {
+  'Your day and clients': ['my_day', 'client_status', 'record_context', 'create_task', 'setup_overview', 'what_can_i_do'],
+  'Agent work queue': ['agent_whoami', 'agent_queue_peek', 'agent_claim_task', 'agent_heartbeat', 'agent_progress', 'agent_complete_task', 'agent_release_task', 'review_handoff'],
+  'Team and planning': ['whats_due', 'whats_pending', 'team_status', 'assign_task', 'team_report', 'triage_inbox', 'list_recurring', 'routine_create'],
+  Money: ['invoice_create', 'invoice_send', 'invoice_mark_paid', 'quote_to_invoice', 'unpaid_invoices', 'billing_summary'],
+  'Calling prep': ['call_list', 'call_history', 'request_call'],
+  'Many at once': ['tasks_bulk_complete', 'tasks_bulk_assign', 'tasks_bulk_create'],
+}
+const TRY = {
+  my_day: 'What is on my plate today?',
+  agent_claim_task: 'Take the next urgent task and finish it.',
+  invoice_create: 'Draft an invoice for a client.',
+  routine_create: 'Every week, request content on Monday and publish on Wednesday.',
+  triage_inbox: 'What new leads need an owner?',
+}
+const byArea = (names) => {
+  const have = new Set(names)
+  const grouped = Object.fromEntries(Object.entries(AREAS).map(([area, list]) => [area, list.filter((n) => have.has(n))]).filter(([, list]) => list.length))
+  const known = new Set(Object.values(AREAS).flat())
+  return { grouped, other: names.filter((n) => !known.has(n)).length }
+}
 
 const day = (ms) => new Date(ms).toISOString().slice(0, 10)
 
@@ -57,6 +101,25 @@ export async function callStaffTool(name, args, ctx) {
   const { api, why, members, pick } = crmClient(ctx)
   const out = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v) }] })
   const fail = (t) => ({ isError: true, content: [{ type: 'text', text: t }] })
+
+  if (name === 'what_can_i_do') {
+    const [me, caps] = await Promise.all([api('GET', '/me'), api('GET', '/capabilities')])
+    if (!me.ok) return fail(why(me))
+    const names = ctx.toolNames ?? []
+    const { grouped, other } = byArea(names)
+    const can = caps.ok ? caps.data.can ?? {} : {}
+    const known = Object.keys(CAN).filter((k) => typeof can[k] === 'boolean')
+    return out({
+      you: caps.ok ? caps.data.actor : { id: me.data.id, name: me.data.name, role: me.data.role, kind: me.data.kind, readOnly: me.data.readOnly },
+      ...(caps.ok ? { workspace: caps.data.workspace, features: caps.data.features, limits: caps.data.limits } : {}),
+      allowed: known.filter((k) => can[k]).map((k) => CAN[k]),
+      notAllowed: known.filter((k) => !can[k]).map((k) => CAN[k]),
+      ...(caps.ok ? {} : { note: 'This CRM does not publish a capabilities report, so permissions are not listed. Your role decides most limits; a tool the CRM refuses will say so.' }),
+      tools: { connection: ctx.profile ?? null, total: names.length, byArea: grouped, ...(other ? { otherTools: other } : {}), ...(ctx.profile && ctx.profile !== 'full' ? { more: 'Connect with profile=full to reach every CRM operation as a tool.' } : {}) },
+      tryAsking: Object.entries(TRY).filter(([tool]) => names.includes(tool)).map(([, ask]) => ask),
+      reminder: 'A tool set only chooses what this connection can see and call. What you may actually do is decided by the CRM.',
+    })
+  }
 
   if (name === 'my_day') {
     const me = await api('GET', '/me')

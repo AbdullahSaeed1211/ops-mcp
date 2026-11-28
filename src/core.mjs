@@ -23,9 +23,9 @@ const ADMIN_GENERATED = /^(members_|attendance_list|invitations_|billing_list|pr
 const COMPOSITES = new Map([...AGENT_TOOLS, ...ADMIN_TOOLS, ...AGENCY_TOOLS, ...DIALER_TOOLS, ...BILLING_TOOLS, ...STAFF_TOOLS].map((t) => [t.name, t]))
 const named = (names) => names.map((n) => COMPOSITES.get(n)).filter(Boolean)
 // the small, stable set for daily use; changes here are breaking changes
-const DAILY = ['my_day', 'client_status', 'agent_queue_peek', 'agent_claim_task', 'agent_heartbeat', 'agent_progress', 'agent_complete_task', 'agent_release_task', 'review_handoff', 'whats_due', 'create_task', 'record_context', 'setup_overview']
+const DAILY = ['my_day', 'client_status', 'agent_queue_peek', 'agent_claim_task', 'agent_heartbeat', 'agent_progress', 'agent_complete_task', 'agent_release_task', 'review_handoff', 'whats_due', 'create_task', 'record_context', 'setup_overview', 'what_can_i_do']
 const AGENT_ONLY = new Set(['review_handoff'])
-const STAFF = ['my_day', 'client_status', 'create_task', 'record_context', 'routine_create', 'call_list', 'request_call', 'setup_overview']
+const STAFF = ['what_can_i_do', 'my_day', 'client_status', 'create_task', 'record_context', 'routine_create', 'call_list', 'request_call', 'setup_overview']
 export const DEFAULT_PROFILE = 'daily'
 export const PROFILE_NAMES = ['daily', 'staff', 'agent', 'admin', 'full', 'all']
 
@@ -56,7 +56,7 @@ export function createCore({ fetchFor, defer, log = () => {} }) {
     const gen = [...generated.values()].map(({ meta, ...tool }) => tool)
     if (profile === 'daily') return named(DAILY)
     if (profile === 'staff') return [...named(STAFF), ...gen.filter((t) => STAFF_GENERATED.test(t.name))]
-    if (profile === 'agent') return [...AGENT_TOOLS, ...named(['review_handoff', 'my_day', 'call_list', 'request_call']), ...gen.filter((t) => AGENT_GENERATED.test(t.name))]
+    if (profile === 'agent') return [...AGENT_TOOLS, ...named(['what_can_i_do', 'review_handoff', 'my_day', 'call_list', 'request_call']), ...gen.filter((t) => AGENT_GENERATED.test(t.name))]
     if (profile === 'admin') return [...ADMIN_TOOLS, ...[...AGENCY_TOOLS, ...DIALER_TOOLS, ...BILLING_TOOLS, ...STAFF_TOOLS].filter((t) => !AGENT_ONLY.has(t.name)), ...gen.filter((t) => ADMIN_GENERATED.test(t.name))]
     return [...COMPOSITES.values(), ...gen]
   }
@@ -123,7 +123,7 @@ export function createCore({ fetchFor, defer, log = () => {} }) {
       try {
         const visible = new Set(profileTools(profile, await generatedFor()).map((t) => t.name))
         result = visible.has(name)
-          ? await dispatch(name, req.params.arguments ?? {}, { baseUrl, token, fetchImpl }, baseUrl)
+          ? await dispatch(name, req.params.arguments ?? {}, { baseUrl, token, fetchImpl, profile, toolNames: [...visible] }, baseUrl)
           : textError(`"${name}" is not in the "${profile}" tool set of this connection. Connect with profile=full to use every tool. What the signed-in person may do is decided by the CRM, whatever the tool set.`)
       } catch (e) {
         result = textError(`Request failed: ${e.message}`)

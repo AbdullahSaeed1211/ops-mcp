@@ -136,7 +136,7 @@ Replace `GATEWAY` and `acme`.
 | Connect page | `curl -s GATEWAY/t/acme` | HTML titled "Connect to" and the tenant name |
 | Unknown tenant | `curl -si GATEWAY/t/nope/mcp` | 404 `unknown tenant` |
 | Bad profile | an authenticated request with `?profile=x` | 400 listing the valid profiles |
-| Tool list per profile | `tools/list` with a valid token, once per profile | `daily` returns 13 tools; each wider profile returns more; `full` returns the most |
+| Tool list per profile | `tools/list` with a valid token, once per profile | `daily` returns 14 tools; each wider profile returns more; `full` returns the most |
 
 For the last check, a quick way is the MCP SDK client (`client.listTools()`) with a token, as `test/sweep.mjs` does, or a raw JSON-RPC request:
 

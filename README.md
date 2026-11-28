@@ -25,9 +25,9 @@ It is for two groups:
 - **Staff** who talk to Claude, Codex or another MCP client and want "what is due", "how is this client doing" or "draft the invoice" answered in one step.
 - **Agent operators** who run AI workers that claim tasks from the CRM's queue, follow written procedures, and report back.
 
-The problem it solves is surface area. A CRM's full API has well over a hundred operations. Handing all of them to a model costs context, invites wrong calls and makes every answer slow. ops-mcp ships a small default set of 13 tools, each doing a whole job in one call (the `daily` profile), and keeps the rest of the API available behind an explicit profile choice.
+The problem it solves is surface area. A CRM's full API has well over a hundred operations. Handing all of them to a model costs context, invites wrong calls and makes every answer slow. ops-mcp ships a small default set of 14 tools, each doing a whole job in one call (the `daily` profile), and keeps the rest of the API available behind an explicit profile choice.
 
-- **Small by default.** `daily` is a stable contract of 13 tools. Changing it is a breaking change.
+- **Small by default.** `daily` is a stable contract of 14 tools. Changing it is a breaking change.
 - **Composite tools.** One call replaces a chain of CRM calls and returns a lean answer with names, not ids.
 - **No state.** Each request builds a fresh MCP server and transport, so any Worker isolate or Node process can answer any request.
 - **Same code on two runtimes.** One Hono app serves from a Cloudflare Worker and from Node.
@@ -70,15 +70,15 @@ A profile is chosen per connection with a query string, for example `https://mcp
 
 | Profile | Contents | Composite tools | Use it for |
 | --- | --- | --- | --- |
-| `daily` (default) | Exactly the 13 composite tools in the table below; a stable contract | 13 | Everyday staff use and agent work loops |
-| `staff` | Eight composite tools plus a filtered set of generated list, get and update tools | 8 | People who need record lookups too |
-| `agent` | The work-queue tools, `record_context`, `review_handoff`, `my_day`, `call_list`, `request_call`, plus filtered generated tools (guides, comments, email log, search, record reads) | 12 | AI workers that claim and finish tasks |
-| `admin` | Team, agency, calling and billing composites, plus filtered generated tools (members, attendance, invitations, projects, tasks, leads and deals lists) | 24 | Owners and managers |
-| `full` | Every composite tool plus every generated tool | 33 | Power use and automation. `all` is an alias |
+| `daily` (default) | Exactly the 14 composite tools listed below; a stable contract | 14 | Everyday staff use and agent work loops |
+| `staff` | Nine composite tools plus a filtered set of generated list, get and update tools | 9 | People who need record lookups too |
+| `agent` | The work-queue tools, `record_context`, `what_can_i_do`, `review_handoff`, `my_day`, `call_list`, `request_call`, plus filtered generated tools (guides, comments, email log, search, record reads) | 13 | AI workers that claim and finish tasks |
+| `admin` | Team, agency, calling and billing composites, plus filtered generated tools (members, attendance, invitations, projects, tasks, leads and deals lists) | 25 | Owners and managers |
+| `full` | Every composite tool plus every generated tool | 34 | Power use and automation. `all` is an alias |
 
 The composite counts come from running the code (`npm run docs:tools` lists each tool with its profiles). The number of generated tools in `staff`, `agent`, `admin` and `full` depends on the CRM's OpenAPI document at runtime, so it is not fixed here.
 
-The 13 `daily` tools: `my_day`, `client_status`, `agent_queue_peek`, `agent_claim_task`, `agent_heartbeat`, `agent_progress`, `agent_complete_task`, `agent_release_task`, `review_handoff`, `whats_due`, `create_task`, `record_context`, `setup_overview`.
+The 14 `daily` tools: `my_day`, `client_status`, `agent_queue_peek`, `agent_claim_task`, `agent_heartbeat`, `agent_progress`, `agent_complete_task`, `agent_release_task`, `review_handoff`, `whats_due`, `create_task`, `record_context`, `setup_overview`, `what_can_i_do`.
 
 Every composite tool, with inputs and profile membership, is in [docs/TOOLS.md](docs/TOOLS.md).
 
@@ -88,7 +88,7 @@ The composite tools, grouped by area. Each example is something a person or an a
 
 | Area | Tools | Example request |
 | --- | --- | --- |
-| **Daily work** | `my_day`, `create_task`, `record_context`, `setup_overview` | "What is on my plate today?" |
+| **Daily work** | `what_can_i_do`, `my_day`, `create_task`, `record_context`, `setup_overview` | "What is on my plate today?" or "What can I do here?" |
 | **Agent work queue** | `agent_whoami`, `agent_queue_peek`, `agent_claim_task`, `agent_heartbeat`, `agent_progress`, `agent_complete_task`, `agent_release_task`, `review_handoff` | "Take the next urgent task, follow its guide, and mark it done with a summary." |
 | **Team and clients** | `team_status`, `whats_due`, `whats_pending`, `assign_task`, `team_report`, `triage_inbox`, `client_status` | "Which tasks are overdue, and who is free to take the unassigned ones?" |
 | **Money** | `invoice_create`, `invoice_send`, `invoice_mark_paid`, `quote_to_invoice`, `unpaid_invoices`, `billing_summary` | "Draft an invoice for this client with two line items, then show me the email before it goes out." |

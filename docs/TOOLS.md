@@ -13,8 +13,8 @@ Profiles: `daily`, `staff`, `agent`, `admin`, `full`. `all` is an alias of `full
 | Agency workflow and bulk | 6 |
 | Calling prep | 3 |
 | Billing | 6 |
-| Daily work and routines | 3 |
-| Total | 33 |
+| Daily work and routines | 4 |
+| Total | 34 |
 
 ## Agent work queue and context
 
@@ -395,6 +395,15 @@ Set up a repeating routine: several tasks that recur together with deadlines rel
   - `steps` (array of object; up to 10 items)
 - Optional inputs:
   - `every` (one of daily, weekly, biweekly, monthly, quarterly, yearly; default weekly)
+
+### what_can_i_do
+
+Call this first. Who you are, what this workspace allows you to do (and not), the features it has on, and which tools this connection offers, grouped by area, with things to try. Reads what the CRM enforces; an older CRM without that report falls back to your role.
+
+- Read-only: yes
+- Profiles: `daily`, `staff`, `agent`, `admin`, `full`
+- Required inputs: none
+- Optional inputs: none
 
 ### setup_overview
 

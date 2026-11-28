@@ -32,7 +32,7 @@ npm run docs:tools
 - Keep the gateway stateless. Caches are in-memory and bounded; do not add storage that must survive a restart.
 - Never make a write retry. Reads that go through `src/crm.mjs` already retry once.
 - Tools return compact JSON with names instead of ids, and a failure returns an error result with a message a person can act on.
-- The `daily` profile (`DAILY` in `src/core.mjs`) is a stable contract of 13 tools. Adding, removing or renaming a tool in it is a breaking change; say so in the pull request.
+- The `daily` profile (`DAILY` in `src/core.mjs`) is a stable contract of 14 tools. Adding, removing or renaming a tool in it is a breaking change; say so in the pull request.
 - Documentation follows the same rules as the existing docs: sentence case headings, no em dashes or en dashes, conclusion first, current behaviour only, no changelog sections.
 - Conventional Commits for commit messages (`feat:`, `fix:`, `docs:`, `test:`).
 

@@ -96,7 +96,7 @@ Composite tools are different: they are written by hand in `src/*.mjs`, call the
 
 | Profile | Composite part | Generated part |
 | --- | --- | --- |
-| `daily` | the 13 names in `DAILY` | none |
+| `daily` | the 14 names in `DAILY` | none |
 | `staff` | the names in `STAFF` | generated tools whose name matches `STAFF_GENERATED` |
 | `agent` | all agent tools, plus `review_handoff`, `my_day`, `call_list`, `request_call` | names matching `AGENT_GENERATED` |
 | `admin` | admin tools, plus agency, dialer, billing and staff tools except `review_handoff` | names matching `ADMIN_GENERATED` |

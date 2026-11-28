@@ -208,11 +208,11 @@ test('a tenant can supply its own instructions', async () => {
   assert.equal(body.result.instructions, 'Always be brief.')
 })
 
-test('the default profile is daily: 13 tools led by my_day and client_status', async () => {
+test('the default profile is daily: 14 tools led by my_day and client_status', async () => {
   const { toolNames } = setup()
   const names = await toolNames('/t/acme/mcp')
   assert.equal(DEFAULT_PROFILE, 'daily')
-  assert.equal(names.length, 13)
+  assert.equal(names.length, 14)
   assert.deepEqual(names.slice(0, 2), ['my_day', 'client_status'])
   assert.deepEqual(await toolNames('/t/acme/mcp?profile=daily'), names)
 })

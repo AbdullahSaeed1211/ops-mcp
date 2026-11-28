@@ -3,7 +3,9 @@ const BLOCKED = new Set([
   'voice.numbers.purchase', 'voice.numbers.release', 'voice.settings.update',
   'voice.session', 'voice.session.stop', 'voice.calls.create', 'voice.calls.action', 'voice.numbers.update',
 ])
-const CONFIRM = new Set(['email.send', 'sms.send'])
+const CONFIRM = new Set(['email.send', 'sms.send', 'email.approve'])
+// operations that reach a person outside the CRM
+const OPEN_WORLD = new Set(['email.send', 'sms.send', 'email.approve'])
 
 const toolName = (id) => id.replaceAll(/[^A-Za-z0-9_-]/gu, '_')
 
@@ -42,6 +44,8 @@ export function buildTools(doc) {
         annotations: {
           readOnlyHint: upper === 'GET',
           destructiveHint: upper === 'DELETE',
+          idempotentHint: ['GET', 'PUT', 'DELETE'].includes(upper),
+          openWorldHint: OPEN_WORLD.has(id),
         },
         meta: { method: upper, path, params, needsConfirm },
       })

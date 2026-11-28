@@ -73,8 +73,8 @@ A profile is chosen per connection with a query string, for example `https://mcp
 | `daily` (default) | Exactly the 14 composite tools listed below; a stable contract | 14 | Everyday staff use and agent work loops |
 | `staff` | Nine composite tools plus a filtered set of generated list, get and update tools | 9 | People who need record lookups too |
 | `agent` | The work-queue tools, `record_context`, `what_can_i_do`, `review_handoff`, `my_day`, `call_list`, `request_call`, plus filtered generated tools (guides, comments, email log, search, record reads) | 13 | AI workers that claim and finish tasks |
-| `admin` | Team, agency, calling and billing composites, plus filtered generated tools (members, attendance, invitations, projects, tasks, leads and deals lists) | 25 | Owners and managers |
-| `full` | Every composite tool plus every generated tool | 34 | Power use and automation. `all` is an alias |
+| `admin` | Team, agency, calling and billing composites, plus filtered generated tools (members, attendance, invitations, projects, tasks, leads and deals lists) | 27 | Owners and managers |
+| `full` | Every composite tool plus every generated tool | 36 | Power use and automation. `all` is an alias |
 
 The composite counts come from running the code (`npm run docs:tools` lists each tool with its profiles). The number of generated tools in `staff`, `agent`, `admin` and `full` depends on the CRM's OpenAPI document at runtime, so it is not fixed here.
 
@@ -94,6 +94,7 @@ The composite tools, grouped by area. Each example is something a person or an a
 | **Money** | `invoice_create`, `invoice_send`, `invoice_mark_paid`, `quote_to_invoice`, `unpaid_invoices`, `billing_summary` | "Draft an invoice for this client with two line items, then show me the email before it goes out." |
 | **Calling prep** | `call_list`, `call_history`, `request_call` | "Who should I phone today?" |
 | **Routines** | `routine_create`, `list_recurring` | "Every week, ask for newsletter content on Monday and send it on Wednesday." |
+| **Approvals** | `pending_approvals`, `decide_approval` | "What are my agents waiting to send? Approve the first, reject the second." |
 | **Bulk** | `tasks_bulk_complete`, `tasks_bulk_assign`, `tasks_bulk_create` | "Create these 40 tasks and give them to Sam." |
 
 A tool cannot place a phone call. The CRM connects each call to a person's browser session, so the calling tools prepare calls (who to phone, what happened) and `request_call` creates a callback task for a person.

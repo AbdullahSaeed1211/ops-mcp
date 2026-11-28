@@ -11,6 +11,7 @@ import { AGENCY_TOOLS } from '../src/agency.mjs'
 import { DIALER_TOOLS } from '../src/dialer.mjs'
 import { BILLING_TOOLS } from '../src/billing.mjs'
 import { STAFF_TOOLS } from '../src/staff.mjs'
+import { APPROVAL_TOOLS } from '../src/approvals.mjs'
 
 const AREAS = [
   ['Agent work queue and context', 'src/agent.mjs', AGENT_TOOLS],
@@ -19,6 +20,7 @@ const AREAS = [
   ['Calling prep', 'src/dialer.mjs', DIALER_TOOLS],
   ['Billing', 'src/billing.mjs', BILLING_TOOLS],
   ['Daily work and routines', 'src/staff.mjs', STAFF_TOOLS],
+  ['Approvals', 'src/approvals.mjs', APPROVAL_TOOLS],
 ]
 const PROFILES = PROFILE_NAMES.filter((p) => p !== 'all')
 

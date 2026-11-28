@@ -14,7 +14,8 @@ Profiles: `daily`, `staff`, `agent`, `admin`, `full`. `all` is an alias of `full
 | Calling prep | 3 |
 | Billing | 6 |
 | Daily work and routines | 4 |
-| Total | 34 |
+| Approvals | 2 |
+| Total | 36 |
 
 ## Agent work queue and context
 
@@ -413,3 +414,30 @@ What this workspace already uses and what it could be set up to do: leads, pipel
 - Profiles: `daily`, `staff`, `admin`, `full`
 - Required inputs: none
 - Optional inputs: none
+
+## Approvals
+
+Defined in `src/approvals.mjs`.
+
+### pending_approvals
+
+Emails and texts that an AI agent wrote and that wait for an owner or manager to approve: who it goes to, the subject and the text, and who asked. Nothing is sent. Use decide_approval to approve or reject one.
+
+- Read-only: yes
+- Profiles: `admin`, `full`
+- Required inputs: none
+- Optional inputs:
+  - `limit` (integer; min 1, max 50, default 20)
+
+### decide_approval
+
+Approve or reject one waiting send. Approving sends the message to the recipient now, so it needs confirmed: true, and only after the user has seen the text and said yes. Without confirmed it returns the message for the user to read and sends nothing. Rejecting never sends and may carry a reason. Only the first decision counts.
+
+- Read-only: no
+- Profiles: `admin`, `full`
+- Required inputs:
+  - `id` (string): Message id from pending_approvals
+  - `decision` (one of approve, reject)
+- Optional inputs:
+  - `reason` (string): Why it was rejected (optional, up to 500 characters)
+  - `confirmed` (boolean): Set true only after the user approved sending exactly this text

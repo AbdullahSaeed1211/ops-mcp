@@ -9,6 +9,8 @@ import { AGENCY_TOOLS, callAgencyTool, isAgencyTool } from './agency.mjs'
 import { DIALER_TOOLS, callDialerTool, isDialerTool } from './dialer.mjs'
 import { BILLING_TOOLS, callBillingTool, isBillingTool } from './billing.mjs'
 import { STAFF_TOOLS, callStaffTool, isStaffTool } from './staff.mjs'
+import { APPROVAL_TOOLS, callApprovalTool, isApprovalTool } from './approvals.mjs'
+import { annotate } from './annotations.mjs'
 import { defaultInstructions } from './tenants.mjs'
 
 const TOOLS_TTL_MS = 5 * 60_000
@@ -20,7 +22,8 @@ const ADMIN_GENERATED = /^(members_|attendance_list|invitations_|billing_list|pr
 
 // Composite tools by name, and the tool sets a connection can choose. A profile decides what a connection sees and may call.
 // It is not a permission boundary: the CRM decides what the signed-in person may do, whatever the profile.
-const COMPOSITES = new Map([...AGENT_TOOLS, ...ADMIN_TOOLS, ...AGENCY_TOOLS, ...DIALER_TOOLS, ...BILLING_TOOLS, ...STAFF_TOOLS].map((t) => [t.name, t]))
+const [A_AGENT, A_ADMIN, A_AGENCY, A_DIALER, A_BILLING, A_STAFF, A_APPROVAL] = [AGENT_TOOLS, ADMIN_TOOLS, AGENCY_TOOLS, DIALER_TOOLS, BILLING_TOOLS, STAFF_TOOLS, APPROVAL_TOOLS].map((list) => list.map(annotate))
+const COMPOSITES = new Map([...A_AGENT, ...A_ADMIN, ...A_AGENCY, ...A_DIALER, ...A_BILLING, ...A_STAFF, ...A_APPROVAL].map((t) => [t.name, t]))
 const named = (names) => names.map((n) => COMPOSITES.get(n)).filter(Boolean)
 // the small, stable set for daily use; changes here are breaking changes
 const DAILY = ['my_day', 'client_status', 'agent_queue_peek', 'agent_claim_task', 'agent_heartbeat', 'agent_progress', 'agent_complete_task', 'agent_release_task', 'review_handoff', 'whats_due', 'create_task', 'record_context', 'setup_overview', 'what_can_i_do']
@@ -56,8 +59,8 @@ export function createCore({ fetchFor, defer, log = () => {} }) {
     const gen = [...generated.values()].map(({ meta, ...tool }) => tool)
     if (profile === 'daily') return named(DAILY)
     if (profile === 'staff') return [...named(STAFF), ...gen.filter((t) => STAFF_GENERATED.test(t.name))]
-    if (profile === 'agent') return [...AGENT_TOOLS, ...named(['what_can_i_do', 'review_handoff', 'my_day', 'call_list', 'request_call']), ...gen.filter((t) => AGENT_GENERATED.test(t.name))]
-    if (profile === 'admin') return [...ADMIN_TOOLS, ...[...AGENCY_TOOLS, ...DIALER_TOOLS, ...BILLING_TOOLS, ...STAFF_TOOLS].filter((t) => !AGENT_ONLY.has(t.name)), ...gen.filter((t) => ADMIN_GENERATED.test(t.name))]
+    if (profile === 'agent') return [...A_AGENT, ...named(['what_can_i_do', 'review_handoff', 'my_day', 'call_list', 'request_call']), ...gen.filter((t) => AGENT_GENERATED.test(t.name))]
+    if (profile === 'admin') return [...A_ADMIN, ...[...A_AGENCY, ...A_DIALER, ...A_BILLING, ...A_STAFF, ...A_APPROVAL].filter((t) => !AGENT_ONLY.has(t.name)), ...gen.filter((t) => ADMIN_GENERATED.test(t.name))]
     return [...COMPOSITES.values(), ...gen]
   }
 
@@ -101,6 +104,7 @@ export function createCore({ fetchFor, defer, log = () => {} }) {
     if (isDialerTool(name)) return callDialerTool(name, args, ctx)
     if (isBillingTool(name)) return callBillingTool(name, args, ctx)
     if (isStaffTool(name)) return callStaffTool(name, args, ctx)
+    if (isApprovalTool(name)) return callApprovalTool(name, args, ctx)
     if (isAgentTool(name)) return callAgentTool(name, args, ctx)
     const tool = (await loadTools(baseUrl)).get(name)
     return tool ? callTool(tool, args, ctx) : textError('Unknown tool.')

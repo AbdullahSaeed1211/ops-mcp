@@ -14,8 +14,8 @@ Profiles: `daily`, `staff`, `agent`, `admin`, `full`. `all` is an alias of `full
 | Calling prep | 3 |
 | Billing | 6 |
 | Daily work and routines | 4 |
-| Approvals | 2 |
-| Total | 36 |
+| Approvals | 4 |
+| Total | 38 |
 
 ## Agent work queue and context
 
@@ -441,3 +441,29 @@ Approve or reject one waiting send. Approving sends the message to the recipient
 - Optional inputs:
   - `reason` (string): Why it was rejected (optional, up to 500 characters)
   - `confirmed` (boolean): Set true only after the user approved sending exactly this text
+
+### request_client_approval
+
+Email a client a private link to approve or ask for changes on one deliverable, or on a batch of content items (posts) of a project. Without confirmed: true it only returns the email the client would get (the link is a placeholder) and sends nothing. Only owners and managers can send; others can preview. Every send creates a new 30-day link.
+
+- Read-only: no
+- Profiles: `admin`, `full`
+- Required inputs: none
+- Optional inputs:
+  - `deliverableId` (string): Deliverable id (send one deliverable)
+  - `projectId` (string): Project id (send content items)
+  - `contentItemIds` (array of string; up to 50 items): Content item ids of that project
+  - `month` (string): Or a month, YYYY-MM, instead of ids
+  - `contactId` (string): Contact to email; default the company contact that has an email
+  - `message` (string): A short covering note
+  - `confirmed` (boolean): Set true only after the user approved this exact email
+
+### approval_status
+
+Where client approvals stand for a project: each deliverable with its status (draft, sent_to_client, approved, changes_requested), when it was sent, when the client answered and their note. Read only.
+
+- Read-only: yes
+- Profiles: `admin`, `full`
+- Required inputs:
+  - `projectId` (string): Project id
+- Optional inputs: none

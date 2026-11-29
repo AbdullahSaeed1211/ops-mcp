@@ -94,7 +94,7 @@ The composite tools, grouped by area. Each example is something a person or an a
 | **Money** | `invoice_create`, `invoice_send`, `invoice_mark_paid`, `quote_to_invoice`, `unpaid_invoices`, `billing_summary` | "Draft an invoice for this client with two line items, then show me the email before it goes out." |
 | **Calling prep** | `call_list`, `call_history`, `request_call` | "Who should I phone today?" |
 | **Routines** | `routine_create`, `list_recurring` | "Every week, ask for newsletter content on Monday and send it on Wednesday." |
-| **Approvals** | `pending_approvals`, `decide_approval` | "What are my agents waiting to send? Approve the first, reject the second." |
+| **Approvals** | `pending_approvals`, `decide_approval`, `request_client_approval`, `approval_status` | "What are my agents waiting to send? Approve the first." "Ask Acme to approve the January posts." |
 | **Bulk** | `tasks_bulk_complete`, `tasks_bulk_assign`, `tasks_bulk_create` | "Create these 40 tasks and give them to Sam." |
 
 A tool cannot place a phone call. The CRM connects each call to a person's browser session, so the calling tools prepare calls (who to phone, what happened) and `request_call` creates a callback task for a person.

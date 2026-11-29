@@ -22,12 +22,13 @@ const WRITES = {
   invoice_mark_paid: write(true),
   quote_to_invoice: write(false),
   decide_approval: write(true, true),
+  request_client_approval: write(false, true),
 }
 
 const TITLES = {
   my_day: 'My day', client_status: 'Client status', whats_due: 'What is due', whats_pending: 'What is pending', team_status: 'Who is in',
   agent_queue_peek: 'Peek the work queue', agent_claim_task: 'Claim a task', agent_complete_task: 'Complete a task', review_handoff: 'Hand off for review',
-  what_can_i_do: 'What can I do here', setup_overview: 'Setup overview', pending_approvals: 'Sends waiting for approval', decide_approval: 'Approve or reject a send',
+  what_can_i_do: 'What can I do here', setup_overview: 'Setup overview', pending_approvals: 'Sends waiting for approval', decide_approval: 'Approve or reject a send', request_client_approval: 'Ask a client to approve', approval_status: 'Client approval status',
 }
 
 /** Returns the tool with a title and complete annotations; hints the tool already declares win. */

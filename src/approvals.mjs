@@ -19,6 +19,19 @@ export const APPROVAL_TOOLS = [
       ['id', 'decision'],
     ),
   },
+  {
+    name: 'request_client_approval',
+    description: 'Email a client a private link to approve or ask for changes on one deliverable, or on a batch of content items (posts) of a project. Without confirmed: true it only returns the email the client would get (the link is a placeholder) and sends nothing. Only owners and managers can send; others can preview. Every send creates a new 30-day link.',
+    inputSchema: obj(
+      { deliverableId: str('Deliverable id (send one deliverable)'), projectId: str('Project id (send content items)'), contentItemIds: { type: 'array', items: { type: 'string' }, maxItems: 50, description: 'Content item ids of that project' }, month: str('Or a month, YYYY-MM, instead of ids'), contactId: str('Contact to email; default the company contact that has an email'), message: str('A short covering note'), confirmed: { type: 'boolean', description: 'Set true only after the user approved this exact email' } },
+    ),
+  },
+  {
+    name: 'approval_status',
+    description: 'Where client approvals stand for a project: each deliverable with its status (draft, sent_to_client, approved, changes_requested), when it was sent, when the client answered and their note. Read only.',
+    inputSchema: obj({ projectId: str('Project id') }, ['projectId']),
+    annotations: { readOnlyHint: true },
+  },
 ]
 
 export const isApprovalTool = (name) => APPROVAL_TOOLS.some((t) => t.name === name)
@@ -33,6 +46,17 @@ export async function callApprovalTool(name, args, ctx) {
     const r = await api('GET', `/approvals?limit=${limit}`)
     if (r.status === 404) return { error: 'This CRM does not have approvals yet.' }
     return r.ok ? { items: r.data.approvals ?? [] } : { error: why(r) }
+  }
+
+  if (name === 'request_client_approval') return requestClientApproval(args, api, why, out, fail)
+
+  if (name === 'approval_status') {
+    const r = await api('GET', `/projects/${encodeURIComponent(args.projectId)}/deliverables`)
+    if (r.status === 404) return fail('Project not found, or this CRM has no client approvals yet.')
+    if (!r.ok) return fail(why(r))
+    const rows = r.data?.records ?? r.data?.deliverables ?? (Array.isArray(r.data) ? r.data : [])
+    const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 16) : null)
+    return out({ count: rows.length, deliverables: rows.map((d) => ({ id: d.id, title: d.title, status: d.status, sentAt: day(d.sentAt), respondedAt: day(d.respondedAt), responseNote: d.responseNote ?? null })) })
   }
 
   if (name === 'pending_approvals') {
@@ -54,4 +78,20 @@ export async function callApprovalTool(name, args, ctx) {
   }
   const r = await api('POST', `/email/${encodeURIComponent(args.id)}/approve`, {})
   return r.ok ? out({ approved: true, sent: r.data?.status === 'sent', id: args.id }) : fail(`could not approve: ${why(r)}`)
+}
+
+// one deliverable, or a batch of content items; the CRM issues the link and sends the email, a dry run sends nothing
+async function requestClientApproval(args, api, why, out, fail) {
+  const batch = args.contentItemIds !== undefined || args.month !== undefined
+  if (batch === (args.deliverableId !== undefined)) return fail('Give either deliverableId, or projectId with contentItemIds or month.')
+  if (batch && args.projectId === undefined) return fail('A batch needs projectId.')
+  if (batch && args.contentItemIds !== undefined && args.month !== undefined) return fail('Give contentItemIds or month, not both.')
+  const path = batch ? `/projects/${encodeURIComponent(args.projectId)}/content-approvals` : `/deliverables/${encodeURIComponent(args.deliverableId)}/send-for-approval`
+  const body = { ...(args.contactId ? { contactId: args.contactId } : {}), ...(args.message ? { message: args.message } : {}), ...(batch ? (args.month ? { month: args.month } : { contentItemIds: args.contentItemIds }) : {}) }
+  const live = args.confirmed === true
+  const r = await api('POST', path, { ...body, dryRun: !live })
+  if (!r.ok) return fail(`${live ? 'could not send' : 'could not preview'}: ${why(r)}`)
+  const d = r.data ?? {}
+  if (!live) return out({ needsConfirmation: true, sent: false, message: 'Not sent. Show this to the user, then call again with confirmed: true.', emailEnabled: d.emailEnabled ?? null, preview: { to: d.to, subject: d.subject, body: d.textBody } })
+  return out({ sent: true, to: d.to, emailStatus: d.message?.status ?? null, linkExpiresAt: d.linkExpiresAt ?? null, items: d.items?.length ?? 1 })
 }

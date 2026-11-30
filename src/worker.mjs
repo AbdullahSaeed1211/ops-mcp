@@ -19,6 +19,7 @@ function build(env) {
   return createApp({
     tenants,
     publicUrl: env.PUBLIC_URL,
+    ownerProfile: env.OWNER_PROFILE,
     fetchFor,
     log: env.TRACE_CALLS === '0' ? () => {} : (line) => console.log(JSON.stringify(line)),
   })
@@ -28,7 +29,7 @@ let app
 let builtFor
 export default {
   fetch(request, env, ctx) {
-    const signature = `${env.OPS_API_URL}|${env.TENANTS}|${env.PUBLIC_URL}`
+    const signature = `${env.OPS_API_URL}|${env.TENANTS}|${env.PUBLIC_URL}|${env.OWNER_PROFILE}`
     if (app === undefined || builtFor !== signature) {
       app = build(env)
       builtFor = signature

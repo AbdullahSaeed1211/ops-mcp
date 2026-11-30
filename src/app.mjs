@@ -7,7 +7,9 @@ import { connectPage } from './connect-page.mjs'
 const TENANT_SLUG = /^[a-z0-9-]+$/u
 
 /** `tenants` is the registry from `parseTenants` (slug to origin and branding); `fetchFor` and `log` come from the runtime entry. */
-export function createApp({ tenants, publicUrl, fetchFor, log }) {
+export function createApp({ tenants, publicUrl, fetchFor, log, ownerProfile }) {
+  // tool set that owners and admins get when the connection names no profile; unset keeps everyone on the default
+  const ownerSet = PROFILE_NAMES.includes(ownerProfile) ? ownerProfile : undefined
   const app = new Hono()
   // runtime-specific: a Worker keeps background work alive with waitUntil, Node just detaches it
   const deferIn = (c) => (promise) => {
@@ -55,7 +57,14 @@ export function createApp({ tenants, publicUrl, fetchFor, log }) {
     if (c.req.method !== 'POST') return c.json({ error: 'POST only (stateless)' }, 405)
     // stateless: a fresh server and transport per request, closed once the JSON reply is built
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
-    const profile = c.req.query('profile') ?? DEFAULT_PROFILE
+    let profile = c.req.query('profile')
+    if (profile === undefined) {
+      profile = DEFAULT_PROFILE
+      if (ownerSet !== undefined) {
+        const role = await core.roleOf(baseUrl, token).catch(() => undefined)
+        if (role === 'owner' || role === 'admin') profile = ownerSet
+      }
+    }
     if (!PROFILE_NAMES.includes(profile)) return c.json({ error: `Unknown profile "${profile}".`, profiles: PROFILE_NAMES }, 400)
     const server = core.mcpFor(token, brand, profile)
     await server.connect(transport)

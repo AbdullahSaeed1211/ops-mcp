@@ -8,12 +8,12 @@ import { createFakeCrm, uniqueOrigin, uniqueToken, ME } from './fake-crm.mjs'
 const MCP_HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
 
 // each test gets its own CRM origin and token, because token and tool caches are keyed by them
-function setup({ tenant = {}, publicUrl, crmInit = {} } = {}) {
+function setup({ tenant = {}, publicUrl, crmInit = {}, ownerProfile } = {}) {
   const origin = uniqueOrigin()
   const crm = createFakeCrm({ origin, ...crmInit })
   const tenants = parseTenants({ tenants: JSON.stringify({ acme: { origin, name: 'Acme', ...tenant }, plain: origin }) })
   const logs = []
-  const app = createApp({ tenants, publicUrl, fetchFor: () => crm.fetch, log: (l) => logs.push(l) })
+  const app = createApp({ tenants, publicUrl, ownerProfile, fetchFor: () => crm.fetch, log: (l) => logs.push(l) })
   const token = uniqueToken()
   const get = (path, headers) => app.fetch(new Request(`http://localhost${path}`, { headers }))
   let id = 0
@@ -346,4 +346,25 @@ test('a tenant slug that is an Object.prototype property is unknown', async () =
   const { get } = setup()
   assert.equal((await get('/t/constructor')).status, 404)
   assert.equal((await get('/.well-known/oauth-protected-resource/t/constructor/mcp')).status, 404)
+})
+
+test('OWNER_PROFILE gives an owner the full tool set by default, and ?profile= still wins', async () => {
+  const { toolNames } = setup({ ownerProfile: 'full' })
+  const full = await toolNames('/t/acme/mcp?profile=full')
+  assert.deepEqual(await toolNames('/t/acme/mcp'), full)
+  assert.equal((await toolNames('/t/acme/mcp?profile=daily')).length, 14)
+})
+
+test('OWNER_PROFILE leaves non-owner roles on the daily default', async () => {
+  const staff = setup({ ownerProfile: 'full' })
+  staff.crm.state.me = { ...ME, role: 'staff' }
+  assert.equal((await staff.toolNames('/t/acme/mcp')).length, 14)
+  const admin = setup({ ownerProfile: 'full' })
+  admin.crm.state.me = { ...ME, role: 'admin' }
+  assert.ok((await admin.toolNames('/t/acme/mcp')).length > 14)
+})
+
+test('an unknown OWNER_PROFILE is ignored', async () => {
+  const { toolNames } = setup({ ownerProfile: 'bogus' })
+  assert.equal((await toolNames('/t/acme/mcp')).length, 14)
 })

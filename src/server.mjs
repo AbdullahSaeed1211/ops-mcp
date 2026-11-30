@@ -11,6 +11,7 @@ const port = Number(process.env.PORT ?? 8080)
 const app = createApp({
   tenants,
   publicUrl: process.env.PUBLIC_URL,
+  ownerProfile: process.env.OWNER_PROFILE,
   fetchFor: () => fetch,
   log: process.env.TRACE_CALLS === '0' ? () => {} : (line) => console.log(JSON.stringify(line)),
 })

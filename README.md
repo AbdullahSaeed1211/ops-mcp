@@ -164,6 +164,7 @@ Then run `/mcp` in Claude Code and choose Authenticate. Other clients: add a cus
 | `TENANTS` | Worker var, Node env | JSON object: slug to a CRM origin string, or to an object with `origin`, `name`, `instructions`, `logoUrl`, `accent`, `docsUrl`. Invalid JSON stops startup | none |
 | `OPS_API_URL` | both | Adds one tenant with slug `default`, served at `/mcp`. A `default` key in `TENANTS` overrides it | none |
 | `PUBLIC_URL` | both | Public origin of the gateway, used in metadata and the 401 challenge. Without it the origin of the incoming request is used | request origin |
+| `OWNER_PROFILE` | both | Tool set for owner and admin sign-ins that name no `?profile=` (for example `full`). Everyone else keeps `daily`. The CRM still decides what each person may do | unset (all `daily`) |
 | `TRACE_CALLS` | both | Set to `0` to silence the one-line JSON log per tool call | logging on |
 | `PORT` | Node | Listening port | `8080` |
 | `CRM_<SLUG>` | Worker service binding | Reaches that tenant's CRM Worker without the public edge. Slug upper-cased, dashes to underscores | public fetch |

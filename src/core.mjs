@@ -82,6 +82,21 @@ export function createCore({ fetchFor, defer, log = () => {} }) {
     return checkUpstream(baseUrl, token, key)
   }
 
+  // the signed-in person's role, cached briefly so a default tool set costs one /me read per window
+  const roleSeen = new Map()
+  async function roleOf(baseUrl, token) {
+    const key = `${baseUrl}|${token}`
+    const hit = roleSeen.get(key)
+    if (hit !== undefined && Date.now() - hit.at < FRESH_MS) return hit.role
+    const res = await fetchFor(baseUrl)(`${baseUrl}/api/v1/me`, { headers: { authorization: `Bearer ${token}`, origin: baseUrl }, signal: AbortSignal.timeout(10_000) })
+    if (!res.ok) return undefined
+    const body = await res.json().catch(() => ({}))
+    const role = body?.data?.role
+    roleSeen.set(key, { role, at: Date.now() })
+    if (roleSeen.size > 5000) roleSeen.clear()
+    return role
+  }
+
   // counts upstream round trips per tool call, reported in _meta and the log line
   function traced(baseUrl) {
     const trace = { calls: 0, upstreamMs: 0 }
@@ -139,5 +154,5 @@ export function createCore({ fetchFor, defer, log = () => {} }) {
     return server
   }
 
-  return { mcpFor, tokenValid, loadTools }
+  return { mcpFor, tokenValid, loadTools, roleOf }
 }
